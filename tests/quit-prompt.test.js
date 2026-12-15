@@ -95,8 +95,30 @@ test('네이티브 확인창이 떠 있는 동안의 닫기 · 늦은 신호도 
   assert.equal(timers.size, 0);
   answer(false);
   await new Promise(setImmediate);
-  assert.equal(prompt.phase, 'shown');
+  assert.equal(prompt.phase, 'idle');
   assert.deepEqual([log.asked, log.closed], [1, 0]);
+});
+
+test('네이티브에서 계속 작업을 고르면 늦게 뜬 이전 팝업의 종료는 무시하고, 다음 닫기는 새로 묻는다', async () => {
+  let answer;
+  const { prompt, log, env, elapse, id } = setup({ native: () => new Promise((resolve) => { answer = resolve; }) });
+  prompt.request(); // 작업이 없다고 알린 질문
+  const old = id();
+  env.work = 5;
+  await elapse();
+  prompt.shown(old);
+  answer(false);
+  await new Promise(setImmediate);
+  prompt.shown(old);
+  prompt.confirm(old);
+  assert.equal(log.closed, 0);
+
+  prompt.request();
+  assert.equal(log.prompts.at(-1).working, true);
+  prompt.confirm(old);
+  assert.equal(log.closed, 0);
+  prompt.confirm(id());
+  assert.equal(log.closed, 1);
 });
 
 test('화면이 새로 로드되면 이전 팝업 상태를 버린다', () => {

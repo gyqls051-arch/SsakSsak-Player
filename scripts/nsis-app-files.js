@@ -59,6 +59,10 @@ function renderAppFilesNsh(appDir, productFilename) {
   const each = (names, render) => names.map((name) => render(nsisText(name)));
   return [
     '# 자동 생성 (scripts/nsis-app-files.js) - 고치지 않는다.',
+    ...macro('ssakCheckAppDirs', [
+      '!insertmacro ssakRejectReparse "$INSTDIR"',
+      ...each([...dirs].reverse(), (dir) => `!insertmacro ssakRejectReparse "$INSTDIR\\${dir}"`),
+    ]),
     ...macro('ssakStashAppFiles', [
       ...each([...dirs].reverse(), (dir) => `CreateDirectory "$PLUGINSDIR\\old-install\\${dir}"`),
       ...each(files, (file) => `!insertmacro ssakStashFile "${file}"`),

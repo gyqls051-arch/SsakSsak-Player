@@ -74,13 +74,11 @@ function assertOutputExt(resolved, allowedExts) {
  */
 function takeOutputTarget(output, allowedExts = ALLOWED_OUTPUT_EXTS) {
   const resolved = canonicalOutputPath(output);
-  assertOutputExt(resolved, allowedExts);
   const key = pathKey(resolved);
-  if (!state.approvedOutputPaths.has(key) && !isPathUnderApprovedDir(key)) {
-    throw new Error('사용자가 승인하지 않은 출력 경로입니다');
-  }
   const replace = state.approvedOutputPaths.get(key) ?? null;
-  state.approvedOutputPaths.delete(key);
+  const approved = state.approvedOutputPaths.delete(key) || isPathUnderApprovedDir(key);
+  assertOutputExt(resolved, allowedExts); // 거부해도 허락이 남지 않게 꺼낸 뒤에 검사한다
+  if (!approved) throw new Error('사용자가 승인하지 않은 출력 경로입니다');
   return { path: resolved, replace };
 }
 
@@ -206,8 +204,9 @@ function createCoalescingRunner(label) {
  * 허락이 남지 않는다.
  */
 function prepareClip(params, allowedExts) {
-  if (!params || !params.input || !params.output) throw new Error('입력/출력 경로 누락');
+  if (!params || !params.output) throw new Error('입력/출력 경로 누락');
   const target = takeOutputTarget(params.output, allowedExts);
+  if (!params.input) throw new Error('입력/출력 경로 누락');
   const ffmpegBin = resolveBinary('ffmpeg.exe');
   if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
   const safeInput = validateMediaInput(params.input);

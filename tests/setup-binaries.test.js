@@ -97,6 +97,38 @@ test('바이너리 설치: 목록에 있는 이름만 바꾸고 다른 파일은
   await fails(/현재파일:.*tool\.exe.*이전파일\(백업\):.*bin-backup.*tool\.exe/);
   assert.deepEqual(snapshot(), ['.gitkeep=', 'LICENSE.txt=license\r\n', 'tool.exe=another tool']);
   assert.equal(fs.readFileSync(path.join(backups, fs.readdirSync(backups)[0], 'tool.exe'), 'utf8'), 'tool v1');
+  fs.writeFileSync(inBin('tool.exe'), 'tool v1');
+  fs.rmSync(backups, { recursive: true });
+
+  // 되돌리는 중 해시를 확인한 직후 같은 이름의 파일이 생기면: 그 파일과 이전 파일을 모두 남긴다.
+  const backupFiles = () => {
+    const dir = path.join(backups, fs.readdirSync(backups)[0]);
+    return fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+  };
+  prelude = `${intrude('tool.dll')} function Get-FileHash { param($LiteralPath, $Algorithm)
+    $result = Microsoft.PowerShell.Utility\\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    if ($global:done -and $LiteralPath -like '*tool.exe*') { Set-Content -NoNewline -LiteralPath '${inBin('tool.exe')}' 'swapped' }
+    $result };`;
+  const honest = /^(?!.*아무파일도지우지않았습니다).*현재파일:.*tool\.exe.*이전파일\(백업\):.*tool\.exe/s;
+  await fails(honest);
+  assert.equal(fs.readFileSync(inBin('tool.exe'), 'utf8'), 'swapped');
+  assert.equal(fs.readFileSync(inBin('tool.dll'), 'utf8'), 'another tool');
+  assert.deepEqual(backupFiles(), [['tool.exe', 'tool v1']]);
+  fs.rmSync(inBin('tool.dll'));
+  fs.writeFileSync(inBin('tool.exe'), 'tool v1');
+  fs.rmSync(backups, { recursive: true });
+
+  // 되돌리기 직전에 바뀐 파일은 옮긴 자리에 그대로 두고, 이전 파일과 함께 위치를 알린다.
+  prelude = intrude('tool.dll').replace('Microsoft.PowerShell', `if ($global:done -and $LiteralPath -eq '${inBin('tool.exe')}') { Set-Content -NoNewline -LiteralPath $LiteralPath 'swapped' }
+    Microsoft.PowerShell`);
+  await fails(/^(?!.*아무파일도지우지않았습니다).*바뀐파일\(옮겨둠\):.*tool\.exe\.undo-.*이전파일\(백업\):.*tool\.exe/s);
+  const [saved, aside] = backupFiles();
+  assert.deepEqual(saved, ['tool.exe', 'tool v1']);
+  assert.match(aside[0], /^tool\.exe\.undo-/);
+  assert.equal(aside[1], 'swapped');
+  assert.ok(!fs.existsSync(inBin('tool.exe')));
+  fs.rmSync(inBin('tool.dll'));
+
   prelude = '';
   fs.writeFileSync(inBin('tool.exe'), 'tool v1');
   fs.rmSync(backups, { recursive: true });

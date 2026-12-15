@@ -180,16 +180,23 @@ async function copyExclusive(source, finalPath, shouldStop) {
   try {
     const output = await fs.promises.open(finalPath, 'wx');
     let written = 0;
-    // 파일 번호를 주지 않거나 매번 바꾸는 드라이브에서는 소유 여부를 판단하지 않는다.
-    let identifiable = false;
-    const isMine = async () => {
+    // 이 이름이 아직 내가 만들고 나만 쓴 파일인지. 다른 파일이면 EEXIST.
+    // 파일 번호를 주지 않는 드라이브에서는 알 수 없으므로 성공으로 치지 않는다.
+    const assertMine = async () => {
       const mine = await output.stat({ bigint: true });
-      const there = await fs.promises.lstat(finalPath, { bigint: true }).catch(() => null);
-      return mine.ino !== 0n && there?.ino === mine.ino && there.dev === mine.dev &&
-        mine.size === BigInt(written);
+      const there = await fs.promises.lstat(finalPath, { bigint: true }).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (!there) throw targetExistsError(finalPath);
+      if (mine.ino === 0n || there.ino === 0n) throw new Error('저장한 파일이 맞는지 확인할 수 없는 드라이브입니다');
+      if (there.ino !== mine.ino || there.dev !== mine.dev || mine.size !== BigInt(written)) {
+        throw targetExistsError(finalPath);
+      }
     };
     try {
-      identifiable = await isMine();
+      // 이미 빼앗겼으면 복사하지 않는다. 확인할 수 없는 드라이브면 복사는 끝내고 마지막에 알린다.
+      await assertMine().catch((error) => { if (error.code === 'EEXIST') throw error; });
       const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
       for (;;) {
         if (shouldStop()) throw new Error('앱 종료 중이라 저장을 중단했습니다');
@@ -203,13 +210,11 @@ async function copyExclusive(source, finalPath, shouldStop) {
       }
       await output.sync();
       // 복사하는 사이 다른 앱이 이 이름을 가져갔으면 그 파일은 두고 다른 이름으로 저장하게 한다.
-      if (identifiable && !(await isMine())) throw targetExistsError(finalPath);
+      await assertMine();
     } catch (error) {
-      // 핸들을 쥔 채로, 그 이름이 아직 내가 만들고 나만 쓴 파일일 때만 치운다.
-      // 확실하지 않으면 덜 쓴 파일을 남기는 편이 남의 파일을 지우는 것보다 낫다.
-      if (identifiable && await isMine().catch(() => false)) {
-        await fs.promises.unlink(finalPath).catch(() => {});
-      }
+      // 확인한 직후에도 이름의 주인이 바뀔 수 있어 경로로는 지우지 않는다.
+      // 덜 쓴 파일을 남기고 위치를 알리는 편이 남의 파일을 지우는 것보다 낫다.
+      if (error.code !== 'EEXIST') error.message += `\n이 위치에 남은 파일을 확인해 주세요: ${finalPath}`;
       throw error;
     } finally {
       await output.close().catch(() => {});
@@ -234,7 +239,8 @@ async function commitTempFile(tempPath, finalPath, { replace = null } = {}) {
   let aside = null;
   if (replace) {
     const current = fileIdentity(finalPath);
-    if (current && current !== replace) throw targetExistsError(finalPath);
+    // 파일 번호가 0 이면 옮긴 뒤 같은 파일인지 확인할 수 없으므로 교체하지 않는다.
+    if (current && (current !== replace || current.split(':')[1] === '0')) throw targetExistsError(finalPath);
     if (current) aside = await setAside(finalPath, replace);
   }
   try {
@@ -258,12 +264,11 @@ async function setAside(finalPath, replace) {
     if (error.code === 'ENOENT') return null; // 그새 지워졌다 → 새 파일로 저장
     throw error;
   }
-  // FAT 계열은 이름을 바꾸면 파일 번호도 바뀌므로 크기와 수정 시각으로 비교한다.
-  // 번호는 옮기기 직전에 이미 비교했다.
-  const stamp = (identity) => identity?.split(':').slice(2).join(':');
+  // 크기와 수정 시각이 같은 다른 파일일 수 있으므로 파일 번호까지 비교한다. 이름을 바꾸면 번호도
+  // 바뀌는 드라이브(FAT 계열)에서는 기존 파일을 되돌려 놓고 다른 이름으로 저장하게 된다.
   let moved = null;
   try { moved = fileIdentity(aside); } catch { /* 폴더 · 링크로 바뀌었다 */ }
-  if (stamp(moved) === stamp(replace)) return aside;
+  if (moved === replace) return aside;
   await putBack(aside, finalPath);
   throw targetExistsError(finalPath);
 }

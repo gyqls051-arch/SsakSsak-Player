@@ -86,22 +86,33 @@ function Assert-BinDir {
 }
 
 # 교체하다 실패했을 때 되돌린다. 내가 배치한 그대로인 파일만 지우고, 빈 자리에만 백업을 돌려놓는다.
+# 확인한 뒤 지우기 전에 바뀔 수 있으므로, 먼저 백업 폴더의 새 이름으로 옮긴 다음 그 파일을 확인한다.
 # Placing 은 배치하다 실패한 이름이다. 그 자리에 있는 파일은 내 것이 아니므로 지우지 않는다.
 # 되돌리지 못한 파일은 현재 파일과 백업을 모두 남기고 그 위치를 돌려준다.
 function Undo-Placement([string[]]$Placed, [string[]]$BackedUp, [string]$Placing) {
+    $foreign = @{} # 옮기고 보니 내가 배치한 파일이 아니었던 것
     foreach ($name in $Placed) {
         $target = Join-Path $BinDir $name
+        if (-not (Test-Path -LiteralPath $target)) { continue }
+        $aside = Join-Path $backup "$name.undo-$([guid]::NewGuid().ToString('N'))"
         try {
-            if (-not (Get-HashProblem $target $binaries[$name])) { Remove-Item -LiteralPath $target -Force }
+            New-Item -ItemType Directory -Path $backup -Force | Out-Null
+            Move-Item -LiteralPath $target -Destination $aside
         } catch {
-            Write-Warning "되돌리는 중 지우지 못했습니다: $target ($($_.Exception.Message))"
+            Write-Warning "되돌리는 중 옮기지 못했습니다: $target ($($_.Exception.Message))"
+            continue
+        }
+        $problem = try { Get-HashProblem $aside $binaries[$name] } catch { $_.Exception.Message }
+        if ($problem) { $foreign[$name] = $aside; continue }
+        try { Remove-Item -LiteralPath $aside -Force } catch {
+            Write-Warning "되돌리는 중 지우지 못했습니다: $aside ($($_.Exception.Message))"
         }
     }
     foreach ($name in @($Placed) + @($BackedUp) + $Placing | Where-Object { $_ } | Select-Object -Unique) {
         $target = Join-Path $BinDir $name
         $saved = Join-Path $backup $name
         $hasBackup = $name -in $BackedUp
-        if ($hasBackup -and -not (Test-Path -LiteralPath $target)) {
+        if ($hasBackup -and -not $foreign[$name] -and -not (Test-Path -LiteralPath $target)) {
             try {
                 Move-Item -LiteralPath $saved -Destination $target # 그새 생긴 파일이 있으면 실패한다
                 $hasBackup = $false
@@ -111,6 +122,7 @@ function Undo-Placement([string[]]$Placed, [string[]]$BackedUp, [string]$Placing
             }
         }
         if (Test-Path -LiteralPath $target) { "  현재 파일: $target" }
+        if ($foreign[$name]) { "  바뀐 파일(옮겨 둠): $($foreign[$name]) — 원래 위치: $target" }
         if ($hasBackup) { "  이전 파일(백업): $saved" }
     }
 }
@@ -192,7 +204,7 @@ try {
         $failure = $_
         $conflicts = @(Undo-Placement $placed $backedUp $placing)
         if ($conflicts.Count -eq 0) { throw $failure }
-        throw "$($failure.Exception.Message)`n`n설치하는 사이 다른 프로그램이 같은 이름의 파일을 만들거나 바꿔서 자동으로 되돌리지 못했습니다.`n아무 파일도 지우지 않았습니다. 아래 위치를 확인해 직접 정리한 뒤 다시 실행하세요.`n$($conflicts -join "`n")"
+        throw "$($failure.Exception.Message)`n`n설치하는 사이 다른 프로그램이 같은 이름의 파일을 만들거나 바꿔서 자동으로 되돌리지 못했습니다.`n이 스크립트가 배치하지 않은 파일은 아래 위치에 남겨 두었습니다. 확인해 직접 정리한 뒤 다시 실행하세요.`n$($conflicts -join "`n")"
     }
 } finally {
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue

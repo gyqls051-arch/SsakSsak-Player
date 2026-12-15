@@ -29,9 +29,25 @@
   ${endif}
 !macroend
 
+# 정션 · 링크로 연결된 폴더를 거치면 설치 폴더 밖의 파일을 지우게 되므로 아무것도 건드리기 전에 멈춘다.
+# 0x0400 = FILE_ATTRIBUTE_REPARSE_POINT. 폴더가 없으면 -1 이다.
+!macro ssakRejectReparse DIR
+  StrCpy $0 "${DIR}"
+  System::Call 'kernel32::GetFileAttributesW(t r0)i.r1'
+  ${if} $1 <> -1
+    IntOp $1 $1 & 0x0400
+    ${if} $1 <> 0
+      DetailPrint "Linked folder, aborting: $0"
+      MessageBox MB_OK|MB_ICONSTOP "다른 폴더로 연결된 폴더(정션 · 링크)가 있어 아무것도 지우지 않고 멈췄습니다. 연결을 직접 확인해 정리한 뒤 다시 실행하세요.$\r$\n$\r$\n$0" /SD IDOK
+      Abort `Linked folder: "$0".`
+    ${endif}
+  ${endif}
+!macroend
+
 !macro customRemoveFiles
   # 작업 폴더가 $INSTDIR 이면 빈 폴더도 지워지지 않는다.
   SetOutPath $TEMP
+  !insertmacro ssakCheckAppDirs
 
   ${if} ${isUpdated}
     # 업데이트: 하나라도 사용 중이면 옮긴 파일을 모두 되돌리고 멈춘다 (기본 동작과 같은 보장).
