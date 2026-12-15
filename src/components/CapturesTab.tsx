@@ -9,7 +9,7 @@ interface Props {
   onPreview: (c: Capture) => void;
   onExportXmp: () => void;
   onCopied: () => void;
-  onSaved: (path: string) => void;
+  onSaved: (saved: SavedFile) => void;
 }
 
 async function openCaptureFolder() {
@@ -18,8 +18,8 @@ async function openCaptureFolder() {
 }
 
 // Render the given captures into a single grid image and save it to disk.
-// 저장한 경로를, 취소하면 null 을 돌려준다.
-async function exportContactSheet(caps: Capture[]): Promise<string | null> {
+// 저장한 결과를, 취소하면 null 을 돌려준다.
+async function exportContactSheet(caps: Capture[]): Promise<SavedFile | null> {
   const loaded = (
     await Promise.all(
       caps.map(
@@ -34,6 +34,15 @@ async function exportContactSheet(caps: Capture[]): Promise<string | null> {
     )
   ).filter((x): x is { im: HTMLImageElement; c: Capture } => x !== null);
   if (loaded.length === 0) throw new Error('캡처 이미지 파일을 찾을 수 없습니다');
+  const missing = caps.length - loaded.length;
+  if (missing > 0) {
+    const ok = await askConfirm({
+      title: `캡처 ${caps.length}개 중 ${missing}개를 읽지 못했어요`,
+      body: '이미지 파일이 이동되거나 지워졌을 수 있어요. 읽은 캡처만으로 시트를 만들까요?',
+      confirmLabel: `${loaded.length}개로 만들기`,
+    });
+    if (!ok) return null;
+  }
 
   const cols = Math.min(3, loaded.length);
   const cellW = 480;
@@ -70,7 +79,7 @@ async function exportContactSheet(caps: Capture[]): Promise<string | null> {
     filters: [{ name: 'PNG', extensions: ['png'] }],
   });
   if (!out) return null;
-  return (await window.offcut.capture.saveImage(canvas.toDataURL('image/png'), out)).path;
+  return window.offcut.capture.saveImage(canvas.toDataURL('image/png'), out);
 }
 
 export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved }: Props) {
@@ -88,8 +97,8 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
   const handleContactSheet = async () => {
     setSheetBusy(true);
     try {
-      const path = await exportContactSheet(captures);
-      if (path) onSaved(path);
+      const saved = await exportContactSheet(captures);
+      if (saved) onSaved(saved);
     } catch (e) {
       showFailure('컨택트 시트를 저장하지 못했어요', e, handleContactSheet);
     } finally {
@@ -108,7 +117,7 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
 
   if (captures.length === 0) {
     return (
-      <div className="p-4 text-xs text-white/30 text-center space-y-3 flex flex-col items-center">
+      <div className="p-4 text-xs text-white/60 text-center space-y-3 flex flex-col items-center">
         <p>이 영상의 캡처가 없습니다</p>
         <p className="text-[10px]">단축키 S 또는 컨트롤바의 📷 버튼</p>
         <button
@@ -131,19 +140,37 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
           >
             <img
               src={captureUrl(c.path, c.createdAt)}
-              alt=""
+              role="button"
+              tabIndex={0}
+              alt={`${formatTime(c.time)} 캡처 위치로 이동`}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                window.offcut.mpv.command('seek', c.time, 'absolute');
+              }}
               draggable
               onDragStart={(e) => {
                 // Hand off to a native OS drag so it can be dropped into other apps.
                 e.preventDefault();
                 window.offcut.capture.startDrag(c.path);
               }}
-              className="absolute inset-0 w-full h-full object-contain cursor-pointer bg-black/40"
+              className="absolute inset-0 w-full h-full object-contain cursor-pointer bg-black/40 -outline-offset-2"
               onClick={() => window.offcut.mpv.command('seek', c.time, 'absolute')}
               onDoubleClick={() => onPreview(c)}
               title={`클릭: ${formatTime(c.time)} 점프\n더블클릭: 크게 보기\n드래그: 다른 앱으로 내보내기`}
             />
             <div className="absolute top-1 right-1 flex gap-1">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPreview(c);
+                }}
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                aria-label={`${formatTime(c.time)} 캡처 크게 보기`}
+                title="크게 보기"
+              >
+                🔍
+              </button>
               <button
                 onClick={(e) => {
                   e.stopPropagation();

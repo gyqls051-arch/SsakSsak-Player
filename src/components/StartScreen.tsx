@@ -1,4 +1,7 @@
+import { useRef } from 'react';
 import { useRecentFiles } from '../hooks/useRecentFiles';
+import { useSettingsStore } from '../store/settingsStore';
+import { focusAfterRemove, removeLabel } from '../utils/recentList';
 
 function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p;
@@ -25,6 +28,8 @@ interface Props {
 
 export default function StartScreen({ onOpenDialog, onOpenFile, onOpenUpdates }: Props) {
   const { files, remove } = useRecentFiles();
+  const secret = useSettingsStore((s) => s.secret);
+  const listRef = useRef<HTMLDivElement>(null);
 
   return (
     <div className="absolute inset-0 overflow-y-auto">
@@ -35,26 +40,33 @@ export default function StartScreen({ onOpenDialog, onOpenFile, onOpenUpdates }:
               <div className="w-3 h-3 rounded-full bg-accent" />
               <span className="text-xl font-semibold tracking-wide">싹싹김치 플레이어</span>
             </div>
-            <p className="text-sm text-white/50">영상 파일을 열거나 끌어다 놓으세요</p>
+            <p className="text-sm text-white/70">영상 파일을 열거나 끌어다 놓으세요</p>
             <button
+              data-open-file
               onClick={onOpenDialog}
               className="px-6 py-3 rounded-md bg-accent hover:bg-accent-hover text-black font-semibold transition"
             >
               영상 파일 열기
             </button>
-            <p className="text-[11px] text-white/30 pt-2">
+            <p className="text-[11px] text-white/60 pt-2">
               MP4 · MKV · MOV · AVI · WebM · WMV · FLV · TS · MPEG
             </p>
           </div>
 
+          {secret && (
+            <p className="text-xs text-white/60 text-center">
+              시크릿 모드라서 최근 파일을 표시하지 않아요
+            </p>
+          )}
+
           {files.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h2 className="text-[10px] uppercase tracking-wider text-white/40">최근 파일</h2>
-                <span className="text-[10px] text-white/30">{files.length}개</span>
+                <h2 className="text-[10px] uppercase tracking-wider text-white/60">최근 파일</h2>
+                <span className="text-[10px] text-white/60">{files.length}개</span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {files.map((f) => (
+              <div ref={listRef} className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {files.map((f, i) => (
                   <div
                     key={f}
                     className="group relative min-w-0 rounded-md bg-white/5 hover:bg-white/10 border border-transparent hover:border-accent/40 transition"
@@ -72,13 +84,17 @@ export default function StartScreen({ onOpenDialog, onOpenFile, onOpenUpdates }:
                       </span>
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm text-white truncate">{basename(f)}</span>
-                        <span className="block text-[11px] text-white/50 truncate">{dirname(f)}</span>
+                        <span className="block text-[11px] text-white/60 truncate">{dirname(f)}</span>
                       </span>
                     </button>
                     <button
-                      onClick={() => remove(f)}
+                      data-recent-remove
+                      onClick={() => {
+                        remove(f);
+                        focusAfterRemove(listRef.current, i);
+                      }}
                       className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/60 hover:text-white text-xs rounded hover:bg-white/10"
-                      aria-label={`${basename(f)} 최근 목록에서 제거`}
+                      aria-label={removeLabel(f)}
                       title="목록에서 제거 (파일은 지우지 않음)"
                     >
                       ✕
@@ -90,10 +106,10 @@ export default function StartScreen({ onOpenDialog, onOpenFile, onOpenUpdates }:
           )}
 
           <div className="border-t border-white/5 pt-6">
-            <h2 className="text-[10px] uppercase tracking-wider text-white/40 mb-3 text-center">
+            <h2 className="text-[10px] uppercase tracking-wider text-white/60 mb-3 text-center">
               빠른 단축키
             </h2>
-            <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-xs text-white/50">
+            <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-xs text-white/60">
               {HINTS.map(([k, label]) => (
                 <span key={k} className="flex items-center gap-1.5">
                   <kbd className="inline-block bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-white/80">

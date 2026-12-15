@@ -22,6 +22,8 @@ npm-debug.log*
 resources/bin/*.exe
 resources/bin/*.dll
 !resources/bin/.gitkeep
+resources/bin-backup/
+resources/.bin-staging-*/
 
 # 릴리스 해시 계산용 임시 다운로드(ffmpeg 등) — 커밋하지 않는다
 .tmp-release-hash/

@@ -22,6 +22,12 @@ declare global {
     frame: number | null;
   }
 
+  interface SavedFile {
+    path: string;
+    /** 작업하는 사이 같은 이름의 파일이 생겨 다른 이름으로 저장했으면 true. */
+    renamed: boolean;
+  }
+
   interface TranscodePreset {
     key: string;
     label: string;
@@ -116,7 +122,7 @@ declare global {
       copyCurrent: () => Promise<{ ok: boolean }>;
       copyFile: (path: string) => Promise<{ ok: boolean }>;
       startDrag: (path: string) => Promise<void>;
-      saveImage: (dataUrl: string, outPath: string) => Promise<{ path: string }>;
+      saveImage: (dataUrl: string, outPath: string) => Promise<SavedFile>;
       getDir: () => Promise<string>;
       setDir: (dir: string) => Promise<string | null>;
       reveal: (path: string) => Promise<unknown>;
@@ -128,7 +134,7 @@ declare global {
       presets: () => Promise<TranscodePreset[]>;
       start: (
         params: TranscodeStartParams,
-      ) => Promise<{ jobId: string; output: string } | { cancelled: true }>;
+      ) => Promise<{ jobId: string; output: string; renamed: boolean } | { cancelled: true }>;
       cancel: () => Promise<boolean>;
       onProgress: (handler: (data: TranscodeProgress) => void) => () => void;
     };
@@ -155,7 +161,7 @@ declare global {
       }) => Promise<string | null>;
     };
     notes: {
-      exportText: (content: string, outPath: string) => Promise<{ path: string }>;
+      exportText: (content: string, outPath: string) => Promise<SavedFile>;
     };
     clip: {
       extract: (params: {
@@ -163,13 +169,13 @@ declare global {
         output: string;
         start: number;
         end: number;
-      }) => Promise<{ path: string }>;
+      }) => Promise<SavedFile>;
       export: (params: {
         input: string;
         output: string;
         start: number;
         end: number;
-      }) => Promise<{ path: string }>;
+      }) => Promise<SavedFile>;
       gif: (params: {
         input: string;
         output: string;
@@ -177,7 +183,7 @@ declare global {
         end: number;
         fps?: number;
         width?: number;
-      }) => Promise<{ path: string }>;
+      }) => Promise<SavedFile>;
     };
     preview: {
       thumbnail: (params: { input: string; time: number; width?: number }) => Promise<string>;

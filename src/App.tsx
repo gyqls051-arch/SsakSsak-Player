@@ -100,7 +100,8 @@ export default function App() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const [exitAdOpen, setExitAdOpen] = useState(false);
   const [exitWorking, setExitWorking] = useState(false);
-  const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failure !== null);
+  const [exitRequestId, setExitRequestId] = useState(0);
+  const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failures.length > 0);
   const [busy, setBusy] = useState<string | null>(null);
   const [capturePulse, setCapturePulse] = useState(0);
   const [copyPulse, setCopyPulse] = useState(0);
@@ -115,11 +116,13 @@ export default function App() {
   }, []);
 
   // 완료 안내: 저장된 파일이 있는 폴더를 바로 열 수 있게 한다.
-  const showSaved = useCallback((path: string, extra = '') => {
+  const showSaved = useCallback(({ path, renamed }: SavedFile, extra = '') => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     setNotice({
       kind: 'success',
-      text: `저장했어요: ${path.split(/[\\/]/).pop()}${extra}`,
+      text: renamed
+        ? `그사이 같은 이름의 파일이 생겨서 다른 이름으로 저장했어요: ${path.split(/[\\/]/).pop()}`
+        : `저장했어요: ${path.split(/[\\/]/).pop()}${extra}`,
       action: {
         label: '폴더 열기',
         onClick: () => {
@@ -144,6 +147,7 @@ export default function App() {
           savePosition(s.filename, s.position, s.duration);
         }
         setExitWorking(!!info?.working);
+        setExitRequestId((n) => n + 1);
         setExitAdOpen(true);
       }),
     [],
@@ -188,7 +192,8 @@ export default function App() {
     previewCapture !== null ||
     exitAdOpen ||
     dialogOpen;
-  const videoAreaRef = useVideoEmbed(filename, overlayOpen, `${panelOpen}-${isFullscreen}`);
+  const overlayOpenRef = useRef(overlayOpen);
+  overlayOpenRef.current = overlayOpen;
 
   // 재생 엔진이 도중에 꺼지면 시작 화면으로 돌아가므로 이유를 알려 준다.
   // (파일 열기 실패는 performOpen 이 다시 시도 버튼과 함께 안내한다.)
@@ -207,6 +212,11 @@ export default function App() {
     const id = window.setTimeout(() => setSlowLoading(true), 300);
     return () => window.clearTimeout(id);
   }, [loading]);
+
+  // 전체 화면에서는 영상이 맨 위까지 차지해 알림이 mpv 창 뒤로 숨는다. 알림이 있는 동안만
+  // 창 모드의 상단 바와 같은 48px 을 비워 둔다.
+  const noticeRow = isFullscreen && (notice !== null || busy !== null || slowLoading);
+  const videoAreaRef = useVideoEmbed(filename, overlayOpen, `${panelOpen}-${isFullscreen}-${noticeRow}`);
 
   const openRequestRef = useRef(0);
 
@@ -330,7 +340,7 @@ export default function App() {
     (message: string) => showFailure('끌어다 놓은 파일을 열 수 없어요', message),
     [],
   );
-  const dragOver = useDragDrop(openStandaloneFile, handleDropError);
+  const dragOver = useDragDrop(!overlayOpen, openStandaloneFile, handleDropError);
 
   const handleCapture = useCallback(async () => {
     try {
@@ -439,7 +449,7 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      showSaved(r.path);
+      showSaved(r);
     } catch (e) {
       showFailure('구간을 잘라내지 못했어요', e);
     } finally {
@@ -471,7 +481,7 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      showSaved(r.path);
+      showSaved(r);
     } catch (e) {
       showFailure('구간을 내보내지 못했어요', e);
     } finally {
@@ -510,7 +520,7 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      showSaved(r.path);
+      showSaved(r);
     } catch (e) {
       showFailure('GIF/WebP로 내보내지 못했어요', e);
     } finally {
@@ -535,7 +545,7 @@ export default function App() {
         captures: captures.map((c, i) => ({ time: c.time, name: `Capture ${i + 1}` })),
         fps,
       });
-      if (xmpPath) showSaved(xmpPath, '\n원본 영상과 같은 폴더에 있어요.');
+      if (xmpPath) showSaved({ path: xmpPath, renamed: false }, '\n원본 영상과 같은 폴더에 있어요.');
     } catch (e) {
       showFailure('마커 파일을 저장하지 못했어요', e);
     }
@@ -569,7 +579,7 @@ export default function App() {
             captures: notes.map((n) => ({ time: n.time, name: n.text || '메모' })),
             fps,
           });
-          if (xmpPath) showSaved(xmpPath, '\n원본 영상과 같은 폴더에 있어요.');
+          if (xmpPath) showSaved({ path: xmpPath, renamed: false }, '\n원본 영상과 같은 폴더에 있어요.');
           return;
         }
         const baseName = s.filename.replace(/\.[^.]+$/, '').split(/[\\/]/).pop() ?? 'notes';
@@ -580,7 +590,7 @@ export default function App() {
         });
         if (!out) return;
         const r = await window.offcut.notes.exportText(buildNotesContent(format, notes), out);
-        showSaved(r.path);
+        showSaved(r);
       } catch (e) {
         showFailure('메모를 내보내지 못했어요', e);
       }
@@ -596,8 +606,11 @@ export default function App() {
   }, [playMode]);
 
   const eofReached = usePlayerStore((s) => s.eofReached);
+  const advanceWaiting = useRef(false);
   useEffect(() => {
-    if (!eofReached) return;
+    if (!eofReached) advanceWaiting.current = false;
+  }, [eofReached]);
+  const advance = useCallback(() => {
     const mode = useSettingsStore.getState().playMode;
     if (mode === 'none' || mode === 'loop-one') return;
     if (usePlayerStore.getState().loopAB) return; // A-B 루프 중엔 진행 금지
@@ -619,7 +632,18 @@ export default function App() {
       window.offcut.mpv.command('seek', 0, 'absolute');
       window.offcut.mpv.command('play');
     }
-  }, [eofReached, openPlaylistFile]);
+  }, [openPlaylistFile]);
+  // 창이 떠 있는 동안 파일이 끝나면 다음 파일로 바꾸지 않고, 창을 닫은 뒤에 넘어간다.
+  useEffect(() => {
+    if (!eofReached) return;
+    if (overlayOpenRef.current) advanceWaiting.current = true;
+    else advance();
+  }, [eofReached, advance]);
+  useEffect(() => {
+    if (overlayOpen || !advanceWaiting.current) return;
+    advanceWaiting.current = false;
+    advance();
+  }, [overlayOpen, advance]);
 
   // ---- 챕터: duration이 도착하면(=로드 완료) 챕터 목록을 읽는다 ----
   const hasDuration = duration > 0;
@@ -667,8 +691,19 @@ export default function App() {
   );
 
   // ---- OS에서 넘어온 파일 열기 (파일 연결 / 두 번째 인스턴스) ----
+  // 창(종료 확인 · 변환 등)이 떠 있으면 마지막 요청만 기억했다가 닫힌 뒤에 연다.
+  const pendingOpen = useRef<string | null>(null);
   useEffect(() => {
-    const off = window.offcut.app.onOpenFile((p) => void openStandaloneFile(p));
+    if (overlayOpen || !pendingOpen.current) return;
+    const next = pendingOpen.current;
+    pendingOpen.current = null;
+    void openStandaloneFile(next);
+  }, [overlayOpen, openStandaloneFile]);
+  useEffect(() => {
+    const off = window.offcut.app.onOpenFile((p) => {
+      if (overlayOpenRef.current) pendingOpen.current = p;
+      else void openStandaloneFile(p);
+    });
     // 구독 등록 후 준비 신고 → main이 대기 중이던 argv 파일을 흘려보낸다.
     window.offcut.app.rendererReady();
     return off;
@@ -859,6 +894,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-2">
           <button
+            data-open-file
             onClick={() => openStandaloneFile()}
             className="text-xs px-3 py-1 rounded bg-accent hover:bg-accent-hover text-black font-semibold"
             title="열기 (Ctrl+O)"
@@ -919,7 +955,7 @@ export default function App() {
           ) : (
             <div
               ref={videoAreaRef}
-              className="absolute inset-0 bg-black"
+              className={`absolute inset-x-0 bottom-0 bg-black ${noticeRow ? 'top-12' : 'top-0'}`}
               onClick={handleVideoClick}
               onDoubleClick={handleVideoDoubleClick}
               onContextMenu={handleVideoContextMenu}
@@ -968,7 +1004,8 @@ export default function App() {
         </div>
       )}
 
-      {/* 알림은 상단 바 자리에 둔다. 영상 영역 위에 두면 mpv 자식 창에 가려 보이지 않는다. */}
+      {/* 알림은 상단 바 자리에 둔다. 영상 영역 위에 두면 mpv 자식 창에 가려 보이지 않는다.
+          (전체 화면에서는 noticeRow 가 같은 높이를 비워 준다.) */}
       <div className="absolute top-1.5 left-2 z-50 flex items-center gap-2 max-w-[calc(100%-1rem)]">
       {notice && (
         <div
@@ -1025,9 +1062,10 @@ export default function App() {
         onClose={() => setPreviewCapture(null)}
         onRevealInFolder={(p) => window.offcut.capture.reveal(p)}
       />
-      <DialogHost />
+      <DialogHost suspended={exitAdOpen} />
       <ExitAdModal
         open={exitAdOpen}
+        requestId={exitRequestId}
         working={exitWorking}
         onClose={() => setExitAdOpen(false)}
       />

@@ -13,6 +13,13 @@ interface Props {
 
 type Phase = 'config' | 'running' | 'done' | 'error';
 
+interface Source {
+  filename: string | null;
+  duration: number;
+  inputSize: number;
+  inputBitrate: number;
+}
+
 function dirOf(p: string): string {
   const idx = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
   return idx >= 0 ? p.slice(0, idx) : '';
@@ -33,24 +40,33 @@ function joinPath(dir: string, file: string): string {
 }
 
 export default function TranscodeModal({ open, onClose }: Props) {
-  const filename = usePlayerStore((s) => s.filename);
-  const duration = usePlayerStore((s) => s.duration);
+  const openFilename = usePlayerStore((s) => s.filename);
+  const openDuration = usePlayerStore((s) => s.duration);
   const fmtInfo = usePlayerStore((s) => s.ffprobe?.format);
 
   const [presets, setPresets] = useState<TranscodePreset[]>([]);
   const [presetKey, setPresetKey] = useState<string>('youtube-1080p');
-  const [outputDir, setOutputDir] = useState<string>('');
+  /** 사용자가 직접 고르거나 적은 폴더. null 이면 원본 영상의 폴더를 따라간다. */
+  const [customDir, setCustomDir] = useState<string | null>(null);
+  /** 변환을 시작할 때의 입력. 결과를 볼 때까지 화면과 다시 시도가 이 값을 쓴다. */
+  const [source, setSource] = useState<Source | null>(null);
   const [outputName, setOutputName] = useState<string>('');
   const [phase, setPhase] = useState<Phase>('config');
   const [progress, setProgress] = useState<TranscodeProgress | null>(null);
   const [failure, setFailure] = useState<FailureInfo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  const [resultPath, setResultPath] = useState<string | null>(null);
+  const [result, setResult] = useState<{ path: string; renamed: boolean } | null>(null);
   const [startedAt, setStartedAt] = useState<number>(0);
 
-  const inputSize = fmtInfo?.size ? Number(fmtInfo.size) : 0;
-  const inputBitrate = fmtInfo?.bit_rate ? Number(fmtInfo.bit_rate) : 0;
+  const current: Source = source ?? {
+    filename: openFilename,
+    duration: openDuration,
+    inputSize: fmtInfo?.size ? Number(fmtInfo.size) : 0,
+    inputBitrate: fmtInfo?.bit_rate ? Number(fmtInfo.bit_rate) : 0,
+  };
+  const { filename, duration, inputSize, inputBitrate } = current;
+  const outputDir = customDir ?? (filename ? dirOf(filename) : '');
   const selected = presets.find((p) => p.key === presetKey);
 
   const estimatedSize = useMemo(() => {
@@ -85,7 +101,6 @@ export default function TranscodeModal({ open, onClose }: Props) {
 
   useEffect(() => {
     if (!open || !filename) return;
-    setOutputDir((prev) => prev || dirOf(filename));
     const base = stripExt(basename(filename));
     const ext = selected?.ext || '.mp4';
     const tag = presetKey.split('-')[0];
@@ -108,11 +123,11 @@ export default function TranscodeModal({ open, onClose }: Props) {
 
   const handleChooseDir = async () => {
     const dir = await window.offcut.chooseDirectory(outputDir);
-    if (dir) setOutputDir(dir);
+    if (dir) setCustomDir(dir);
   };
 
   const handleStart = useCallback(async () => {
-    if (!filename || !outputPath) return;
+    if (!filename || !outputDir || !outputName) return;
     if (selected?.needsDuration && (!duration || duration <= 0)) {
       setNotice('이 프리셋은 영상 길이가 필요해요. 정보 탭에서 영상 정보를 다시 읽거나 다른 프리셋을 골라 주세요.');
       return;
@@ -121,6 +136,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
       setNotice('이 프리셋은 원본 비트레이트 정보가 필요해요. 정보 탭에서 영상 정보를 다시 읽거나 다른 프리셋을 골라 주세요.');
       return;
     }
+    setSource({ filename, duration, inputSize, inputBitrate });
     setFailure(null);
     setNotice(null);
     setCancelling(false);
@@ -128,25 +144,26 @@ export default function TranscodeModal({ open, onClose }: Props) {
     setPhase('running');
     setStartedAt(Date.now());
     try {
-      const result = await window.offcut.transcode.start({
+      const done = await window.offcut.transcode.start({
         input: filename,
         output: outputPath,
         presetKey,
         duration,
         inputBitrate,
       });
-      if ('cancelled' in result) {
+      if ('cancelled' in done) {
+        setSource(null);
         setPhase('config');
         setNotice('변환하지 않았어요. 원본 영상은 그대로예요.');
         return;
       }
-      setResultPath(result.output);
+      setResult({ path: done.output, renamed: done.renamed });
       setPhase('done');
     } catch (e) {
       setFailure(describeFailure(e));
       setPhase('error');
     }
-  }, [filename, outputPath, presetKey, duration, inputBitrate, selected]);
+  }, [filename, outputDir, outputName, outputPath, presetKey, duration, inputSize, inputBitrate, selected]);
 
   const handleCancel = useCallback(async () => {
     const ok = await askConfirm({
@@ -163,10 +180,11 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const handleClose = useCallback(() => {
     if (phase === 'running') return;
     setPhase('config');
+    setSource(null);
     setProgress(null);
     setFailure(null);
     setNotice(null);
-    setResultPath(null);
+    setResult(null);
     onClose();
   }, [phase, onClose]);
 
@@ -249,7 +267,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
                     value={outputDir}
                     aria-label="저장할 폴더"
                     spellCheck={false}
-                    onChange={(e) => setOutputDir(e.target.value)}
+                    onChange={(e) => setCustomDir(e.target.value)}
                     disabled={phase === 'running'}
                     className="flex-1 px-2 py-1.5 text-xs font-mono bg-white/5 border border-white/10 rounded outline-none focus:border-accent disabled:opacity-50"
                   />
@@ -316,13 +334,15 @@ export default function TranscodeModal({ open, onClose }: Props) {
                 </div>
               )}
 
-              {phase === 'done' && resultPath && (
+              {phase === 'done' && result && (
                 <div className="bg-emerald-900/30 border border-emerald-500/30 rounded p-3 space-y-2">
                   <div className="text-xs text-emerald-300" role="status">
-                    변환을 마쳤어요
+                    {result.renamed
+                      ? '변환을 마쳤어요. 그사이 같은 이름의 파일이 생겨서 다른 이름으로 저장했어요'
+                      : '변환을 마쳤어요'}
                   </div>
-                  <div className="text-[10px] font-mono truncate text-white/70" title={resultPath}>
-                    {basename(resultPath)}
+                  <div className="text-[10px] font-mono truncate text-white/70" title={result.path}>
+                    {basename(result.path)}
                   </div>
                 </div>
               )}
@@ -360,7 +380,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
               </button>
               <button
                 onClick={handleStart}
-                disabled={!filename || !outputPath}
+                disabled={!filename || !outputDir || !outputName}
                 className="px-4 py-1.5 text-xs rounded bg-accent hover:bg-accent-hover text-black font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
               >
                 변환 시작
@@ -376,16 +396,16 @@ export default function TranscodeModal({ open, onClose }: Props) {
               변환 중단
             </button>
           )}
-          {phase === 'done' && resultPath && (
+          {phase === 'done' && result && (
             <>
               <button
-                onClick={() => window.offcut.capture.reveal(resultPath)}
+                onClick={() => window.offcut.capture.reveal(result.path)}
                 className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
               >
                 폴더 열기
               </button>
               <button
-                onClick={() => window.offcut.shell.openPath(resultPath)}
+                onClick={() => window.offcut.shell.openPath(result.path)}
                 className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
               >
                 파일 열기
@@ -401,7 +421,10 @@ export default function TranscodeModal({ open, onClose }: Props) {
           {phase === 'error' && (
             <>
               <button
-                onClick={() => setPhase('config')}
+                onClick={() => {
+                  setSource(null);
+                  setPhase('config');
+                }}
                 className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
               >
                 설정 바꾸기

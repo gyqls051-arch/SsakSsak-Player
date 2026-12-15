@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import InfoTab from './InfoTab';
 import CapturesTab from './CapturesTab';
 import FolderTab from './FolderTab';
@@ -12,7 +12,7 @@ interface Props {
   onPreviewCapture: (c: Capture) => void;
   onExportXmp: () => void;
   onCopied: () => void;
-  onSaved: (path: string) => void;
+  onSaved: (saved: SavedFile) => void;
   onOpenFile: (path: string) => void;
   onOpenFolder: () => void;
   onAddNote: () => void;
@@ -20,6 +20,13 @@ interface Props {
 }
 
 type Tab = 'info' | 'captures' | 'folder' | 'notes';
+
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'info', label: '정보' },
+  { id: 'notes', label: '메모' },
+  { id: 'captures', label: '캡처' },
+  { id: 'folder', label: '폴더' },
+];
 
 export default function SidePanel({
   onPreviewCapture,
@@ -54,46 +61,56 @@ export default function SidePanel({
     `flex-1 py-2.5 text-xs transition -outline-offset-2 ${
       tab === t
         ? 'text-white border-b-2 border-accent -mb-px'
-        : 'text-white/40 hover:text-white/70'
+        : 'text-white/60 hover:text-white/80'
     }`;
+
+  const counts: Partial<Record<Tab, number>> = { notes: noteCount, captures: captureCount };
+
+  // WAI-ARIA 탭: Tab 키로는 고른 탭 하나만 지나가고, 화살표 · Home · End 로 옮긴다.
+  const handleTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex((t) => t.id === tab);
+    const last = TABS.length - 1;
+    const next = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    setTab(TABS[next].id);
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next].focus();
+  };
 
   return (
     <aside className="w-80 shrink-0 border-l border-white/10 bg-bg-surface flex flex-col">
-      <div className="flex border-b border-white/5" role="tablist" aria-label="사이드 패널">
-        <button
-          role="tab"
-          aria-selected={tab === 'info'}
-          onClick={() => setTab('info')}
-          className={tabClass('info')}
-        >
-          정보
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'notes'}
-          onClick={() => setTab('notes')}
-          className={tabClass('notes')}
-        >
-          메모 {noteCount > 0 && <span className="text-accent">{noteCount}</span>}
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'captures'}
-          onClick={() => setTab('captures')}
-          className={tabClass('captures')}
-        >
-          캡처 {captureCount > 0 && <span className="text-accent">{captureCount}</span>}
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'folder'}
-          onClick={() => setTab('folder')}
-          className={tabClass('folder')}
-        >
-          폴더
-        </button>
+      <div
+        className="flex border-b border-white/5"
+        role="tablist"
+        aria-label="사이드 패널"
+        onKeyDown={handleTabKey}
+      >
+        {TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            id={`side-tab-${id}`}
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls="side-panel"
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}
+            className={tabClass(id)}
+          >
+            {label} {!!counts[id] && <span className="text-accent">{counts[id]}</span>}
+          </button>
+        ))}
       </div>
-      <div className="flex-1 overflow-hidden">
+      <div
+        id="side-panel"
+        role="tabpanel"
+        aria-labelledby={`side-tab-${tab}`}
+        className="flex-1 overflow-hidden"
+      >
         {tab === 'info' && <InfoTab />}
         {tab === 'notes' && <NotesTab onAddNote={onAddNote} onExportNotes={onExportNotes} />}
         {tab === 'captures' && (

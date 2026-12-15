@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { showFailure } from '../store/dialogStore';
 import { describeFailure, type FailureInfo } from '../utils/errors';
@@ -16,24 +16,56 @@ type Check =
 
 export default function UpdateModal({ open, onClose }: Props) {
   const [info, setInfo] = useState<{ version: string; autoUpdate: boolean } | null>(null);
+  const [infoFailed, setInfoFailed] = useState(false);
   const [check, setCheck] = useState<Check>({ state: 'idle' });
+  const [pageNotice, setPageNotice] = useState<string | null>(null);
+  // 창을 닫거나 다시 열면 번호가 바뀌어, 늦게 도착한 이전 응답을 버린다.
+  const sessionRef = useRef(0);
   const ref = useModalFocus<HTMLDivElement>(open, onClose);
+
+  const loadInfo = useCallback(async () => {
+    const session = sessionRef.current;
+    setInfoFailed(false);
+    try {
+      const next = await window.offcut.updates.info();
+      if (session === sessionRef.current) setInfo(next);
+    } catch {
+      if (session === sessionRef.current) setInfoFailed(true);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     setCheck({ state: 'idle' });
-    window.offcut.updates
-      .info()
-      .then(setInfo)
-      .catch(() => {});
-  }, [open]);
+    setPageNotice(null);
+    void loadInfo();
+    return () => {
+      sessionRef.current += 1;
+    };
+  }, [open, loadInfo]);
 
   const runCheck = useCallback(async () => {
+    const session = sessionRef.current;
     setCheck({ state: 'checking' });
+    let next: Check;
     try {
-      setCheck({ state: 'done', ...(await window.offcut.updates.check()) });
+      next = { state: 'done', ...(await window.offcut.updates.check()) };
     } catch (e) {
-      setCheck({ state: 'failed', failure: describeFailure(e) });
+      next = { state: 'failed', failure: describeFailure(e) };
+    }
+    if (session === sessionRef.current) setCheck(next);
+  }, []);
+
+  const openReleases = useCallback(async () => {
+    const session = sessionRef.current;
+    setPageNotice(null);
+    try {
+      const opened = await window.offcut.updates.openReleases();
+      if (!opened && session === sessionRef.current) {
+        setPageNotice('방금 브라우저에서 열었어요. 보이지 않으면 잠시 뒤 다시 눌러 주세요.');
+      }
+    } catch (e) {
+      showFailure('릴리스 페이지를 열지 못했어요', e);
     }
   }, []);
 
@@ -69,7 +101,14 @@ export default function UpdateModal({ open, onClose }: Props) {
         <div className="p-5 space-y-4 text-xs leading-relaxed">
           <p className="text-sm">
             현재 버전{' '}
-            <span className="font-semibold tabular-nums">{info?.version ?? '확인 중…'}</span>
+            <span className="font-semibold tabular-nums">
+              {info?.version ?? (infoFailed ? '읽지 못했어요' : '확인 중…')}
+            </span>
+            {infoFailed && !info && (
+              <button onClick={() => void loadInfo()} className="ml-2 text-xs underline underline-offset-4">
+                다시 읽기
+              </button>
+            )}
           </p>
           {info && (
             <p className="text-white/70">
@@ -98,17 +137,11 @@ export default function UpdateModal({ open, onClose }: Props) {
                 <FailureDetail {...check.failure} />
               </div>
             )}
+            {pageNotice && <p className="mt-2 text-white/80">{pageNotice}</p>}
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 px-5 py-3 border-t border-white/5">
-          <button
-            onClick={() =>
-              window.offcut.updates
-                .openReleases()
-                .catch((e) => showFailure('릴리스 페이지를 열지 못했어요', e))
-            }
-            className="dialog-btn"
-          >
+          <button onClick={() => void openReleases()} className="dialog-btn">
             릴리스 페이지 열기
           </button>
           <button

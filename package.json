@@ -2,7 +2,7 @@
   "name": "ssaksaak-kimchi-player",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "싹싹김치 플레이어 — lightweight video player for editors",
   "main": "electron/main.js",
   "scripts": {
@@ -38,6 +38,7 @@
     "eslint": "^9.13.0",
     "eslint-plugin-react-hooks": "^5.0.0",
     "globals": "^15.11.0",
+    "js-yaml": "^4.3.3",
     "postcss": "^8.4.39",
     "tailwindcss": "^3.4.6",
     "typescript": "^5.5.3",
@@ -60,7 +61,21 @@
     "extraResources": [
       {
         "from": "resources/bin",
-        "to": "bin"
+        "to": "bin",
+        "filter": [
+          "avcodec-63.dll",
+          "avdevice-63.dll",
+          "avfilter-12.dll",
+          "avformat-63.dll",
+          "avutil-61.dll",
+          "ffmpeg.exe",
+          "ffprobe.exe",
+          "swresample-7.dll",
+          "swscale-10.dll",
+          "mpv.exe",
+          "LICENSE.txt",
+          "LICENSE.GPLv3.txt"
+        ]
       },
       {
         "from": "resources/brand",
@@ -76,6 +91,8 @@
       "LICENSE",
       "THIRD_PARTY_LICENSES.md"
     ],
+    "afterPack": "scripts/build-hooks.js",
+    "afterAllArtifactBuild": "scripts/build-hooks.js",
     "fileAssociations": [
       {
         "ext": [
@@ -100,7 +117,12 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "resources/brand/app.ico"
+      "icon": "resources/brand/app.ico",
+      "signExts": [
+        "!mpv.exe",
+        "!ffmpeg.exe",
+        "!ffprobe.exe"
+      ]
     },
     "nsis": {
       "oneClick": false,

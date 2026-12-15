@@ -7,7 +7,7 @@ body:
     id: version
     attributes:
       label: 앱 버전
-      placeholder: v0.3.0 (시작 화면 → 버전 · 업데이트 확인)
+      placeholder: v0.3.1 (시작 화면 → 버전 · 업데이트 확인)
     validations:
       required: true
 

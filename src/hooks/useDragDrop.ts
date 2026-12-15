@@ -6,13 +6,17 @@ const VIDEO_EXTS = /\.(mp4|mkv|mov|avi|webm|m4v|wmv|flv|ts|mts|m2ts|mpg|mpeg|3gp
  * Window-wide file drag & drop handler. Calls `onFile` with the absolute path
  * of the dropped video file; reports an error string for unsupported files
  * or when the path can't be resolved (Electron 32+ webUtils).
+ * 창(모달)이 떠 있으면 enabled=false 로 막아, 뒤에서 파일이 바뀌지 않게 한다.
  */
 export function useDragDrop(
+  enabled: boolean,
   onFile: (path: string) => void,
   onError: (msg: string) => void,
 ) {
   const [dragOver, setDragOver] = useState(false);
   const counterRef = useRef(0);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   useEffect(() => {
     const onDragEnter = (e: DragEvent) => {
@@ -28,11 +32,15 @@ export function useDragDrop(
         setDragOver(false);
       }
     };
-    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      if (!enabledRef.current && e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+    };
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
       counterRef.current = 0;
       setDragOver(false);
+      if (!enabledRef.current) return;
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       const path = window.offcut.files.pathForFile(file);
@@ -58,5 +66,5 @@ export function useDragDrop(
     };
   }, [onFile, onError]);
 
-  return dragOver;
+  return dragOver && enabled;
 }

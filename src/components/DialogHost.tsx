@@ -6,12 +6,21 @@ const PANEL =
   'w-[420px] max-w-[92vw] max-h-[90vh] overflow-y-auto overscroll-contain bg-bg-surface border border-white/10 rounded-lg shadow-2xl';
 const BACKDROP = 'fixed inset-0 bg-black/70 flex items-center justify-center z-[55] p-4';
 
-/** askConfirm() · showFailure() 로 부르는 공용 확인창과 실패 창. */
-export default function DialogHost() {
-  const confirm = useDialogStore((s) => s.confirm);
-  const failure = useDialogStore((s) => s.failure);
-  const confirmRef = useModalFocus<HTMLDivElement>(!!confirm, () => confirm?.resolve(false));
-  const failureRef = useModalFocus<HTMLDivElement>(!!failure, closeFailure);
+interface Props {
+  /** 종료 팝업이 떠 있는 동안에는 숨기고, 닫히면 이어서 보여 준다. */
+  suspended: boolean;
+}
+
+/**
+ * askConfirm() · showFailure() 로 부르는 공용 확인창과 실패 창.
+ * 한 번에 하나만 띄운다: 종료 팝업 > 확인창 > 실패 안내(먼저 생긴 순서).
+ * 그래야 눈에 보이는 맨 위 창과 키보드가 듣는 창이 항상 같다.
+ */
+export default function DialogHost({ suspended }: Props) {
+  const confirm = useDialogStore((s) => (suspended ? null : s.confirm));
+  const failure = useDialogStore((s) => (suspended || s.confirm ? null : (s.failures[0] ?? null)));
+  const confirmRef = useModalFocus<HTMLDivElement>(confirm, () => confirm?.resolve(false));
+  const failureRef = useModalFocus<HTMLDivElement>(failure, closeFailure);
 
   return (
     <>

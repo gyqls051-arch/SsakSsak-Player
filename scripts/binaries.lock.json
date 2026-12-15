@@ -1,5 +1,13 @@
 {
-  "comment": "번들 바이너리 고정 목록. 값은 업스트림 릴리스의 공식 checksum/digest 이며, 버전을 올리면 THIRD_PARTY_LICENSES.md 도 함께 갱신한다 (tests/supply-chain.test.js 가 일치를 검사).",
+  "comment": "번들 바이너리 고정 목록. 값은 업스트림 릴리스의 공식 checksum/digest 이며, 버전을 올리면 THIRD_PARTY_LICENSES.md 도 함께 갱신한다 (tests/hardening.test.js 가 일치를 검사). licenses 는 줄바꿈을 LF 로 맞춘 전문의 SHA-256, correspondingSource 는 대응 소스 확보 상태다 (THIRD_PARTY_LICENSES.md 의 '오너 결정 항목' 참고).",
+  "licenses": {
+    "LICENSE.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+    "LICENSE.GPLv3.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  },
+  "correspondingSource": {
+    "status": "incomplete",
+    "archiveUrl": null
+  },
   "archives": [
     {
       "id": "ffmpeg",

@@ -60,11 +60,13 @@ ${markerXml}
 /**
  * 원본 영상 옆에 만들 마커 파일을 사용자에게 알리고 저장 방법을 정한다.
  * 취소하면 null. Premiere 는 '영상이름.xmp' 만 자동으로 읽으므로, 이미 있으면
- * 덮어쓸지 다른 이름으로 저장할지 고르게 한다.
+ * 덮어쓸지 다른 이름으로 저장할지 고르게 한다. identify 는 기존 파일의 식별값
+ * (없으면 null)을 주고, 덮어쓰기를 고르면 묻기 전에 본 그 파일만 교체하도록 함께 돌려준다.
  */
-async function chooseXmpTarget({ videoPath, exists, uniquePath, ask }) {
+async function chooseXmpTarget({ videoPath, identify, uniquePath, ask }) {
   const preferred = videoPath.replace(/\.[^.]+$/, '.xmp');
-  if (!exists(preferred)) {
+  const existing = identify(preferred);
+  if (!existing) {
     const choice = await ask({
       message: '원본 영상 옆에 마커 파일을 만들까요?',
       detail: `새로 만들 파일:\n${preferred}\n\n원본 영상은 바뀌지 않습니다. Premiere / After Effects 에서 이 영상을 불러오면 마커가 함께 표시됩니다.`,
@@ -72,7 +74,7 @@ async function chooseXmpTarget({ videoPath, exists, uniquePath, ask }) {
       defaultId: 0,
       cancelId: 1,
     });
-    return choice === 0 ? { path: preferred, overwrite: false } : null;
+    return choice === 0 ? { path: preferred, replace: null } : null;
   }
 
   const alternative = uniquePath(videoPath.replace(/\.[^.]+$/, '.ssakssak.xmp'));
@@ -84,9 +86,28 @@ async function chooseXmpTarget({ videoPath, exists, uniquePath, ask }) {
     defaultId: 0,
     cancelId: 2,
   });
-  if (choice === 0) return { path: alternative, overwrite: false };
-  if (choice === 1) return { path: preferred, overwrite: true };
+  if (choice === 0) return { path: alternative, replace: null };
+  if (choice === 1) return { path: preferred, replace: existing };
   return null;
 }
 
-module.exports = { buildXmpMarkers, chooseXmpTarget };
+/**
+ * 마커 저장 전체 흐름. resolveSource 는 지금 재생 중인 원본의 실제 경로를 돌려주거나
+ * 던진다. 묻는 동안 원본 폴더나 대상 파일이 바뀌면 저장하지 않고 다시 묻는다.
+ */
+async function saveXmpMarkers({ resolveSource, content, identify, uniquePath, ask, write }) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const videoPath = resolveSource();
+    const target = await chooseXmpTarget({ videoPath, identify, uniquePath, ask });
+    if (!target) return null;
+    if (resolveSource() !== videoPath) continue;
+    try {
+      return await write(target.path, content, { replace: target.replace });
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+  }
+  throw new Error('저장할 위치의 파일이 계속 바뀌어 마커를 저장하지 못했습니다');
+}
+
+module.exports = { buildXmpMarkers, chooseXmpTarget, saveXmpMarkers };

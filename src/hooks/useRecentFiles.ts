@@ -64,7 +64,12 @@ function clear() {
   publish([]);
 }
 
+const HIDDEN: string[] = [];
+
+/** 시크릿 모드에서는 목록을 지우지 않고 빈 목록으로 보인다 (모든 화면 공통). */
 export function useRecentFiles() {
-  const files = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const all = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const secret = useSettingsStore((s) => s.secret);
+  const files = secret ? HIDDEN : all;
   return { files, add, remove, clear };
 }
