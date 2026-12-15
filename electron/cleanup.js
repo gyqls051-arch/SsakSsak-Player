@@ -17,10 +17,7 @@ function cleanupApp() {
   if (state.cleanupPromise) return state.cleanupPromise;
   state.isQuitting = true;
   state.exitConfirmed = true;
-  if (state.quitPromptTimer) {
-    clearTimeout(state.quitPromptTimer);
-    state.quitPromptTimer = null;
-  }
+  state.quitPrompt?.reset();
   if (state.warmupTimer) {
     clearTimeout(state.warmupTimer);
     state.warmupTimer = null;

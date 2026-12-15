@@ -100,29 +100,106 @@ function createTempPath(finalPath) {
   );
 }
 
-async function commitTempFile(tempPath, finalPath, { overwrite = true } = {}) {
-  if (!overwrite) {
+// 파일이 아직 그 파일인지 비교하기 위한 값. 없으면 null.
+function fileIdentity(target) {
+  let st;
+  try {
+    st = fs.lstatSync(target, { bigint: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!st.isFile()) throw new Error('이 이름은 폴더나 링크가 쓰고 있어 덮어쓸 수 없습니다');
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`;
+}
+
+function targetExistsError(finalPath) {
+  return Object.assign(new Error(`EEXIST: 같은 이름의 파일이 이미 있습니다: ${finalPath}`), { code: 'EEXIST' });
+}
+
+// 하드 링크가 없는 파일 시스템(exFAT · FAT32 · 일부 네트워크 드라이브)에서 나는 오류.
+// Windows 의 ERROR_INVALID_FUNCTION 을 libuv 가 EISDIR 로 바꿔 전달한다.
+const LINK_UNSUPPORTED = new Set(['EISDIR', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EMLINK', 'EINVAL', 'UNKNOWN']);
+
+/**
+ * 임시 파일을 최종 이름으로 옮긴다. temp 와 final 은 같은 폴더에 있다.
+ *  - replace 없음: 새 파일로만 만든다. 이미 있으면 EEXIST (절대 덮어쓰지 않음).
+ *  - replace = fileIdentity(): 사용자가 덮어쓰기를 허락한 바로 그 파일일 때만 교체하고,
+ *    그새 다른 파일로 바뀌었으면 EEXIST.
+ */
+async function commitTempFile(tempPath, finalPath, { replace = null } = {}) {
+  if (replace) {
+    const current = fileIdentity(finalPath);
+    if (current === replace) {
+      await fs.promises.rename(tempPath, finalPath);
+      return finalPath;
+    }
+    if (current) throw targetExistsError(finalPath);
+  }
+  try {
     await fs.promises.link(tempPath, finalPath);
-    await fs.promises.unlink(tempPath);
+  } catch (error) {
+    if (!LINK_UNSUPPORTED.has(error.code)) throw error;
+    await claimAndMove(tempPath, finalPath);
     return finalPath;
   }
-
-  // Temp and final live in the same directory, so rename uses the platform's
-  // replace-existing primitive without an intermediate state where final is
-  // moved away. Node's rename contract replaces an existing file.
-  await fs.promises.rename(tempPath, finalPath);
+  await fs.promises.unlink(tempPath).catch(() => {});
   return finalPath;
 }
 
-async function writeFileAtomic(finalPath, data, options, commitOptions) {
+// 하드 링크 대신: 빈 파일을 배타적으로 만들어 이름을 먼저 차지한 뒤 그 자리로 옮긴다.
+// 몇 GB 짜리 결과도 복사하지 않는다.
+async function claimAndMove(tempPath, finalPath) {
+  await (await fs.promises.open(finalPath, 'wx')).close();
+  try {
+    if ((await fs.promises.lstat(finalPath)).size !== 0) throw targetExistsError(finalPath);
+    await fs.promises.rename(tempPath, finalPath);
+  } catch (error) {
+    // 내가 만든 빈 파일만 치운다.
+    const st = await fs.promises.lstat(finalPath).catch(() => null);
+    if (st?.isFile() && st.size === 0) await fs.promises.unlink(finalPath).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * 완성된 결과를 저장하고 실제로 저장한 경로를 돌려준다.
+ * 작업하는 사이 같은 이름의 파일이 생겼거나 바뀌었으면, 그 파일은 그대로 두고
+ * 이름_2 처럼 비어 있는 이름으로 저장한다 (오래 걸린 결과를 버리지 않는다).
+ */
+async function commitOutput(tempPath, target) {
+  let candidate = target.path;
+  let replace = target.replace;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await commitTempFile(tempPath, candidate, { replace });
+    } catch (error) {
+      if (error?.code !== 'EEXIST' || attempt >= 9) throw error;
+      candidate = uniquePath(target.path);
+      replace = null;
+    }
+  }
+}
+
+async function writeTemp(finalPath, data, options, commit) {
   const tempPath = createTempPath(finalPath);
   try {
     await fs.promises.writeFile(tempPath, data, { ...options, flag: 'wx' });
-    return await commitTempFile(tempPath, finalPath, commitOptions);
+    return await commit(tempPath);
   } catch (error) {
     await fs.promises.unlink(tempPath).catch(() => {});
     throw error;
   }
+}
+
+/** 정확히 이 이름으로만 저장한다. 충돌하면 EEXIST. */
+function writeFileAtomic(finalPath, data, options, commitOptions) {
+  return writeTemp(finalPath, data, options, (temp) => commitTempFile(temp, finalPath, commitOptions));
+}
+
+/** 충돌하면 다른 이름으로 저장하고 실제 경로를 돌려준다. */
+function writeOutput(target, data, options) {
+  return writeTemp(target.path, data, options, (temp) => commitOutput(temp, target));
 }
 
 function recordGeneratedPath(value) {
@@ -427,8 +504,11 @@ module.exports = {
   canonicalOutputPath,
   isPathContained,
   createTempPath,
+  fileIdentity,
   commitTempFile,
+  commitOutput,
   writeFileAtomic,
+  writeOutput,
   recordGeneratedPath,
   isGeneratedPath,
   trackOperation,

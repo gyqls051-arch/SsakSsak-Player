@@ -1,9 +1,10 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const state = require('./state.js');
 const { MpvController } = require('./mpv-controller.js');
 const { cleanupApp } = require('./cleanup.js');
+const { createQuitPrompt } = require('./quit-prompt.js');
 const {
   canonicalExistingPath,
   getHwnd,
@@ -13,7 +14,6 @@ const {
 } = require('./utils.js');
 
 const isDev = !app.isPackaged;
-const QUIT_PROMPT_TIMEOUT_MS = 10_000;
 
 function isAllowedRendererUrl(value) {
   let url;
@@ -251,16 +251,44 @@ async function warmupMpv() {
   }
 }
 
+function isWorking() {
+  return !!state.currentJob || state.activeExports > 0;
+}
+
+function createWindowQuitPrompt(win) {
+  return createQuitPrompt({
+    isWorking,
+    showPrompt: (info) => {
+      if (!win.isDestroyed()) win.webContents.send('app:exit-ad', info);
+    },
+    // 화면이 응답하지 않을 때도 진행 중인 작업은 물어보고 나서 중단한다.
+    confirmNative: async () => {
+      if (win.isDestroyed()) return true;
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '싹싹김치 플레이어',
+        message: '작업을 중단하고 종료할까요?',
+        detail: '영상을 내보내는 중입니다. 지금 종료하면 만들던 파일은 저장되지 않습니다.',
+        buttons: ['계속 작업', '중단하고 종료'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1;
+    },
+    close: () => {
+      state.exitConfirmed = true;
+      if (!win.isDestroyed()) win.close();
+    },
+  });
+}
+
 async function createMainWindow() {
   state.exitConfirmed = false;
   state.rendererReady = false;
   state.overlayActive = false;
   state.desiredVideoVisible = false;
   state.lastVideoBounds = null;
-  if (state.quitPromptTimer) {
-    clearTimeout(state.quitPromptTimer);
-    state.quitPromptTimer = null;
-  }
 
   state.mainWindow = new BrowserWindow({
     icon: app.isPackaged
@@ -284,6 +312,8 @@ async function createMainWindow() {
     },
   });
 
+  state.quitPrompt = createWindowQuitPrompt(state.mainWindow);
+
   state.mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   state.mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedRendererUrl(targetUrl)) event.preventDefault();
@@ -294,6 +324,7 @@ async function createMainWindow() {
     state.approvedOutputPaths.clear();
     state.approvedOutputDirs.clear();
     state.generatedPaths.clear();
+    state.quitPrompt?.reset(); // 새로 로드된 화면에는 이전 팝업이 없다
   });
 
   // Attach OS shutdown hooks before navigation starts so a shutdown during the
@@ -301,10 +332,6 @@ async function createMainWindow() {
   state.mainWindow.on('query-session-end', () => {
     state.isQuitting = true;
     state.exitConfirmed = true;
-    if (state.quitPromptTimer) {
-      clearTimeout(state.quitPromptTimer);
-      state.quitPromptTimer = null;
-    }
     void cleanupApp();
   });
   state.mainWindow.on('session-end', () => {
@@ -341,28 +368,14 @@ async function createMainWindow() {
 
   state.mainWindow.on('close', (event) => {
     if (state.exitConfirmed || state.isQuitting) return;
-    event.preventDefault();
-    if (state.mainWindow && !state.mainWindow.isDestroyed()) {
-      state.mainWindow.webContents.send('app:exit-ad', {
-        working: !!state.currentJob || state.activeExports > 0,
-      });
-    }
-    if (state.quitPromptTimer) clearTimeout(state.quitPromptTimer);
-    state.quitPromptTimer = setTimeout(() => {
-      state.quitPromptTimer = null;
-      state.exitConfirmed = true;
-      if (state.mainWindow && !state.mainWindow.isDestroyed()) state.mainWindow.close();
-    }, QUIT_PROMPT_TIMEOUT_MS);
-    state.quitPromptTimer.unref?.();
+    if (!state.quitPrompt.request()) event.preventDefault();
   });
 
   state.mainWindow.on('closed', () => {
     state.mainWindow = null;
     state.rendererReady = false;
-    if (state.quitPromptTimer) {
-      clearTimeout(state.quitPromptTimer);
-      state.quitPromptTimer = null;
-    }
+    state.quitPrompt?.reset();
+    state.quitPrompt = null;
     if (state.previewWindow && !state.previewWindow.isDestroyed()) {
       state.previewWindow.destroy();
       state.previewWindow = null;

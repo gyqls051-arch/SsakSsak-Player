@@ -1,0 +1,111 @@
+// scripts/setup-binaries.ps1 을 임시 저장소에서 실제로 실행한다 (내려받기는 로컬 서버).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execFile, execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+test('바이너리 설치: 목록에 있는 이름만 바꾸고 다른 파일은 건드리지 않는다', { skip: process.platform !== 'win32' }, async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ssakssak-setup-'));
+  const bin = path.join(work, 'resources', 'bin');
+  const inBin = (name) => path.join(bin, name);
+  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(path.join(work, 'scripts'));
+  const script = path.join(work, 'scripts', 'setup-binaries.ps1');
+  fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'setup-binaries.ps1'), script);
+
+  // 필요한 파일과, 꺼내면 안 되는 파일이 함께 든 압축 파일
+  const zipDir = path.join(work, 'zip', 'pkg');
+  fs.mkdirSync(zipDir, { recursive: true });
+  fs.writeFileSync(path.join(zipDir, 'tool.exe'), 'tool v2');
+  fs.writeFileSync(path.join(zipDir, 'tool.dll'), 'dll v2');
+  fs.writeFileSync(path.join(zipDir, 'extra.exe'), 'not listed');
+  const zip = path.join(work, 'pkg.zip');
+  execFileSync('pwsh', ['-NoProfile', '-Command', `Compress-Archive -Path '${zipDir}' -DestinationPath '${zip}'`]);
+  const zipBytes = fs.readFileSync(zip);
+
+  let requests = 0;
+  const server = http.createServer((_req, res) => { requests += 1; res.end(zipBytes); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.close();
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+
+  const writeLock = (change = {}) => fs.writeFileSync(path.join(work, 'scripts', 'binaries.lock.json'), JSON.stringify({
+    licenses: { 'LICENSE.txt': sha256('license\n') },
+    archives: [{
+      id: 'pkg', version: 'v2', url: `http://127.0.0.1:${server.address().port}/pkg.zip`, sha256: sha256(zipBytes),
+      files: { 'tool.exe': sha256('tool v2'), 'tool.dll': sha256('dll v2') },
+      ...change,
+    }],
+  }));
+  const quote = (value) => (value.startsWith('-') ? value : `'${value}'`);
+  const run = (...args) => promisify(execFile)('pwsh', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    `$PSStyle.OutputRendering = 'PlainText'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; & ${[`'${script}'`, ...args.map(quote)].join(' ')}`,
+  ]);
+  const fails = (pattern, ...args) => assert.rejects(run(...args), (error) => {
+    // PowerShell 은 오류 글을 창 너비에 맞춰 접으므로 공백과 테두리를 빼고 비교한다.
+    const text = `${error.stdout}${error.stderr}`.replace(/[\s|]/g, '');
+    assert.match(text, pattern);
+    return true;
+  });
+  const snapshot = () => fs.readdirSync(bin).sort().map((name) => `${name}=${fs.statSync(inBin(name)).isDirectory() ? 'dir' : fs.readFileSync(inBin(name), 'utf8')}`);
+
+  writeLock();
+  fs.writeFileSync(inBin('LICENSE.txt'), 'license\r\n'); // git 이 줄바꿈을 바꿔도 같은 전문이다
+  fs.writeFileSync(inBin('.gitkeep'), '');
+  fs.writeFileSync(inBin('tool.exe'), 'tool v1');
+  fs.writeFileSync(inBin('my-tool.exe'), '남의 도구');
+
+  // 모르는 파일이 있으면 내려받기도 하기 전에 멈추고 아무것도 바꾸지 않는다.
+  const before = snapshot();
+  await fails(/목록에없는파일.*my-tool\.exe/);
+  assert.deepEqual(snapshot(), before);
+  assert.equal(requests, 0);
+  fs.renameSync(inBin('my-tool.exe'), path.join(work, 'my-tool.exe'));
+
+  // 다른 폴더는 검사만 할 수 있다.
+  await fails(/-BinDir는검사/, '-BinDir', bin);
+
+  // 압축 파일이 다르면 기존 파일이 그대로 남는다.
+  writeLock({ sha256: sha256('other') });
+  await fails(/신뢰할수없어/);
+  assert.equal(fs.readFileSync(inBin('tool.exe'), 'utf8'), 'tool v1');
+  writeLock();
+
+  // 정상 설치: 목록의 파일만 꺼내고, 바뀐 파일의 이전 내용은 백업에 남는다.
+  await run();
+  assert.deepEqual(snapshot(), ['.gitkeep=', 'LICENSE.txt=license\r\n', 'tool.dll=dll v2', 'tool.exe=tool v2']);
+  const backups = path.join(work, 'resources', 'bin-backup');
+  const [stamp] = fs.readdirSync(backups);
+  assert.deepEqual(fs.readdirSync(path.join(backups, stamp)), ['tool.exe']);
+  assert.equal(fs.readFileSync(path.join(backups, stamp, 'tool.exe'), 'utf8'), 'tool v1');
+  assert.deepEqual(fs.readdirSync(path.join(work, 'resources')).sort(), ['bin', 'bin-backup'], '준비 폴더를 남기지 않는다');
+
+  // 두 번 실행해도 다시 받지 않는다.
+  const downloaded = requests;
+  await run();
+  assert.equal(requests, downloaded);
+
+  // 검사: 하위 폴더 · 숨김 파일 · 설정 · 라이선스 누락까지 잡는다.
+  await run('-VerifyOnly', '-BinDir', bin);
+  fs.mkdirSync(inBin('portable_config'));
+  await fails(/목록에없는폴더.*portable_config/, '-VerifyOnly');
+  fs.rmdirSync(inBin('portable_config'));
+  fs.writeFileSync(inBin('mpv.conf'), '');
+  execFileSync('attrib', ['+h', inBin('mpv.conf')]);
+  await fails(/목록에없는파일.*mpv\.conf/, '-VerifyOnly');
+  fs.rmSync(inBin('mpv.conf'), { force: true });
+  fs.writeFileSync(inBin('LICENSE.txt'), 'changed');
+  await fails(/라이선스전문이잠금파일과다름/, '-VerifyOnly');
+  fs.rmSync(inBin('LICENSE.txt'));
+  await fails(/라이선스전문없음/, '-VerifyOnly');
+});

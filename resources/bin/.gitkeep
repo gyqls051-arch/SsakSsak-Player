@@ -1,5 +1,4 @@
-Place `mpv.exe` and `ffmpeg.exe` here.
+이 폴더의 실행 파일은 커밋하지 않습니다. 직접 내려받아 넣지 말고 저장소 뿌리에서 실행하세요.
 
-Download:
-- mpv: https://mpv.io/installation/ (Windows builds — extract mpv.exe)
-- ffmpeg: https://www.gyan.dev/ffmpeg/builds/ (essentials build — extract ffmpeg.exe)
+  npm run setup:bin    scripts/binaries.lock.json 에 고정된 mpv · FFmpeg 를 내려받아 SHA-256 검증 후 배치
+  npm run verify:bin   이 폴더가 잠금 파일과 정확히 일치하는지 검사

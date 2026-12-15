@@ -6,8 +6,9 @@ const LATEST_API = 'https://api.github.com/repos/gyqls051-arch/SsakSsak-Player/r
 const TIMEOUT_MS = 10_000;
 
 function parseVersion(value) {
-  // 공개 태그에는 v0.3.0 과 icons-20261024-v0.3.0 두 형태가 있다.
-  const match = /(?:^|-)v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(String(value || ''));
+  // 앱 버전(0.3.1)과 실제로 공개한 태그 형태(v0.3.0 · icons-20261024-v0.3.0 ·
+  // manual-20261023-v0.3.0)만 읽는다. 그 밖의 이름은 버전으로 추측하지 않는다.
+  const match = /^(?:(?:(?:icons|manual)-\d{8}-)?v)?(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(String(value || ''));
   return match ? match.slice(1).map(Number) : null;
 }
 

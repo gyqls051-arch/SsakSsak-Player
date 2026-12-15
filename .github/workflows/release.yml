@@ -1,6 +1,6 @@
 name: Release
 
-# v0.3.0 처럼 package.json 버전과 같은 태그를 올리면 검증 · 빌드 후 초안 릴리스를 만든다.
+# v0.3.1 처럼 package.json 버전과 같은 태그를 올리면 검증 · 빌드 후 초안 릴리스를 만든다.
 # 다른 이름의 태그(icons-…, manual-… 등)로 올린 자산은 이 검증을 거치지 않으므로 쓰지 않는다.
 on:
   push:
@@ -48,7 +48,11 @@ jobs:
         run: npm run setup:bin
 
       - name: Verify binaries, build renderer and installer
-        run: npm run electron:build
+        shell: pwsh
+        run: |
+          if (Test-Path release) { throw 'release/ must not exist before the build' }
+          npm run electron:build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
       - name: Verify versions and write SHA256SUMS.txt
         shell: pwsh
@@ -73,5 +77,13 @@ jobs:
             'release/THIRD_PARTY_LICENSES.md'
             'release/SHA256SUMS.txt'
           )
-          gh release create $env:RELEASE_TAG @assets --draft --verify-tag --title "싹싹김치 플레이어 $env:RELEASE_TAG" --generate-notes
+          # 대응 소스가 아직 확보되지 않았으면 초안 맨 위에 게시 금지 사유를 남긴다 (THIRD_PARTY_LICENSES.md).
+          $source = (Get-Content scripts/binaries.lock.json -Raw | ConvertFrom-Json).correspondingSource
+          if ($source.status -eq 'complete' -and $source.archiveUrl) {
+            $notes = "번들된 mpv · FFmpeg 의 대응 소스: $($source.archiveUrl)"
+          } else {
+            $notes = "**게시하지 마세요.** 번들된 mpv(GPLv3+) · FFmpeg(LGPLv3)의 완전한 대응 소스가 아직 확보되지 않았습니다. THIRD_PARTY_LICENSES.md 의 '오너 결정 항목'을 먼저 끝내세요."
+            Write-Output "::warning::Corresponding source is incomplete - do not publish this draft"
+          }
+          gh release create $env:RELEASE_TAG @assets --draft --verify-tag --title "싹싹김치 플레이어 $env:RELEASE_TAG" --notes $notes --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'draft release creation failed' }

@@ -1,7 +1,7 @@
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
+const state = require('./state.js');
 const {
-  commitTempFile,
+  commitOutput,
   createTempPath,
   recordGeneratedPath,
   spawnTracked,
@@ -34,39 +34,71 @@ const ENCODER_PRIORITY = [
   'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf', 'libopenh264', 'libx264',
 ];
 
+const PROBE_TIMEOUT_MS = 8_000;
+
 let _encoderCache = null;
 
-function _probeEncode(ffmpegBin, enc) {
+// 조사용 ffmpeg 도 본 작업과 같은 추적 목록에 넣어, 취소 · 종료 때 함께 멈추게 한다.
+function _runProbe(ffmpegBin, args, task) {
   return new Promise((resolve) => {
-    const args = ['-hide_banner', '-f', 'lavfi', '-i', 'testsrc=duration=0.1:size=128x128:rate=1',
-      '-c:v', enc, '-f', 'null', '-'];
-    const proc = spawn(ffmpegBin, args, { windowsHide: true });
-    const done = (ok) => { try { proc.kill(); } catch { /* already exited */ } resolve(ok); };
-    const timer = setTimeout(() => done(false), 8000);
-    proc.on('error', () => { clearTimeout(timer); done(false); });
-    proc.on('close', (code) => { clearTimeout(timer); done(code === 0); });
+    let out = '';
+    const proc = spawnTracked(
+      ffmpegBin,
+      ['-hide_banner', ...args],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+      PROBE_TIMEOUT_MS,
+    );
+    if (task) task.proc = proc;
+    const finish = (ok) => {
+      if (task?.proc === proc) task.proc = null;
+      resolve({ ok, out });
+    };
+    proc.stdout.on('data', (c) => (out += c.toString()));
+    proc.on('error', () => finish(false));
+    proc.on('close', (code) => finish(code === 0));
   });
 }
 
-async function detectEncoders(ffmpegBin) {
+/**
+ * 실제로 동작하는 H.264 인코더를 우선순위대로 최대 2개 돌려준다.
+ * task.cancelled 가 켜지거나 앱이 종료 중이면 남은 조사를 건너뛰고 빈 배열을 돌려준다.
+ */
+async function detectEncoders(ffmpegBin, task) {
   if (_encoderCache) return _encoderCache;
-  const list = await new Promise((resolve) => {
-    const proc = spawn(ffmpegBin, ['-hide_banner', '-encoders'], { windowsHide: true });
-    let out = '';
-    proc.stdout.on('data', (c) => (out += c.toString()));
-    proc.stderr.on('data', () => {});
-    const finish = () => resolve(ENCODER_PRIORITY.filter((e) => new RegExp(`\\b${e}\\b`).test(out)));
-    proc.on('error', finish);
-    proc.on('close', finish);
-  });
+  const stopped = () => !!task?.cancelled || state.isQuitting;
+  if (stopped()) return [];
+  const { out } = await _runProbe(ffmpegBin, ['-encoders'], task);
+  const list = ENCODER_PRIORITY.filter((e) => new RegExp(`\\b${e}\\b`).test(out));
   const working = [];
   for (const enc of list.length ? list : ['libopenh264']) {
-    if (await _probeEncode(ffmpegBin, enc)) working.push(enc);
+    if (stopped()) return [];
+    const { ok } = await _runProbe(ffmpegBin, [
+      '-f', 'lavfi', '-i', 'testsrc=duration=0.1:size=128x128:rate=1', '-c:v', enc, '-f', 'null', '-',
+    ], task);
+    if (ok) working.push(enc);
     if (working.length >= 2) break;
   }
-  if (!working.length) working.push('libopenh264');
+  if (stopped()) return [];
+  if (!working.length) return ['libopenh264']; // 일시적인 실패일 수 있으니 기억하지 않는다
   _encoderCache = working;
   return working;
+}
+
+/**
+ * 변환 한 건의 등록표. 인코더를 조사하기 전부터 state.currentJob 에 올려,
+ * 준비 중에도 종료 경고 · 취소 · 중복 시작 차단이 똑같이 동작하게 한다.
+ */
+function createTranscodeTask() {
+  return {
+    cancelled: false,
+    proc: null,
+    job: null,
+    cancel() {
+      this.cancelled = true;
+      this.job?.cancel();
+      try { this.proc?.kill(); } catch { /* already exited */ }
+    },
+  };
 }
 
 // 품질 모드 인자 — 인코더별 문법 차이 흡수.
@@ -229,7 +261,7 @@ function listPresets() {
 // ---------- job ----------
 
 class TranscodeJob {
-  constructor({ ffmpegBin, input, output, presetKey, duration, inputBitrate, encoders, onProgress }) {
+  constructor({ ffmpegBin, input, output, replace = null, presetKey, duration, inputBitrate, encoders, onProgress }) {
     const preset = PRESET_MAP[presetKey];
     if (!preset) throw new Error(`Unknown preset: ${presetKey}`);
 
@@ -237,6 +269,8 @@ class TranscodeJob {
     this.preset = preset;
     this.input = input;
     this.output = output;
+    /** 덮어쓰기를 허락받은 기존 파일의 식별값 (utils.fileIdentity). 없으면 새 파일로만 저장. */
+    this.replace = replace;
     this.tempOutput = createTempPath(output);
     this._inputBitrate = inputBitrate;
     // encoders: 우선순위 후보 배열 — 시작 직후 사망하면 다음 인코더로 재시도.
@@ -311,8 +345,8 @@ class TranscodeJob {
           void rejectOnce(new Error('트랜스코딩 실행 시간이 초과되었습니다'));
         } else if (code === 0) {
           this.usedEncoder = enc;
-          commitTempFile(this.tempOutput, this.output)
-            .then(() => resolveOnce(recordGeneratedPath(this.output)))
+          commitOutput(this.tempOutput, { path: this.output, replace: this.replace })
+            .then((saved) => resolveOnce(recordGeneratedPath(saved)))
             .catch((error) => void rejectOnce(error));
         } else {
           const tail = this.stderrTail.slice(-8).join('\n');
@@ -352,4 +386,4 @@ class TranscodeJob {
   }
 }
 
-module.exports = { TranscodeJob, listPresets, detectEncoders, encQualityArgs };
+module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs };

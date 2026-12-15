@@ -2,7 +2,7 @@
 
 > 영상 편집자를 위한 가벼운 데스크톱 플레이어 · 프리뷰 도구 (Windows)
 >
-> **v0.3.0 — Beta.** 프로덕션 사용은 본인 책임입니다.
+> **v0.3.1 — Beta.** (출시 준비 중) 프로덕션 사용은 본인 책임입니다.
 
 mpv 재생 엔진 + ffmpeg 유틸리티를 Electron + React로 감싼, 편집 워크플로우에 특화된 플레이어입니다.
 프레임 단위 탐색, 구간 캡처, 무손실 잘라내기, Premiere/AE용 마커 내보내기 등을 지원합니다.
@@ -68,11 +68,16 @@ npm run electron:build # 바이너리 검증 + 인스톨러(NSIS) 빌드 → rel
 
 `resources/bin/`의 mpv(GPL)·ffmpeg/ffprobe(LGPL 빌드) 바이너리는 저장소에 커밋되지 않습니다.
 `npm run setup:bin`이 `scripts/binaries.lock.json`에 고정된 파일만 내려받고, 해시가 다르면 중단합니다.
+목록에 없는 파일이 폴더에 있으면 아무것도 바꾸지 않고 멈추며, 교체한 이전 파일은 `resources/bin-backup/` 에 남깁니다.
 
 ### 릴리스
 
 `package.json` 버전과 같은 `vX.Y.Z` 태그를 올리면 GitHub Actions 가 린트 · 테스트 · 빌드 · 해시 검증을 거쳐
 **초안** 릴리스를 만듭니다. 설치 파일을 확인한 뒤 GitHub 에서 직접 게시합니다.
+이미 공개한 태그(`v0.3.0` 등)는 옮기거나 다시 쓰지 않고, 항상 다음 버전 번호를 씁니다.
+
+> ⚠️ **게시 전 필수**: 번들된 mpv · FFmpeg 의 완전한 대응 소스가 아직 확보되지 않았습니다.
+> [오너 결정 항목](THIRD_PARTY_LICENSES.md#오너-결정-항목--대응-소스-미완료)이 끝나기 전에는 초안을 게시하지 마세요.
 
 - `SsakSsak-Player-Setup.exe` — 공식 홈페이지 다운로드 링크가 쓰는 고정 이름
 - `SsakSsak-Player-Setup-X.Y.Z.exe` — 같은 파일의 버전 포함 사본
@@ -87,12 +92,12 @@ npm run electron:build # 바이너리 검증 + 인스톨러(NSIS) 빌드 → rel
 - **싹싹김치 플레이어 소스 코드 → [싹싹김치 프리웨어 라이선스](LICENSE)** (무료 사용 가능, 유료 재판매·변조 배포·사칭 금지)
 - **배포 인스톨러 → mpv(GPLv3+ 조건의 빌드) · FFmpeg(LGPLv3 빌드) 바이너리를 번들**
 
-mpv·ffmpeg는 앱에 링크되지 않고 **별도 프로세스(IPC / child process)로 호출**되므로(단순 집합, mere
-aggregation), 본 앱 코드의 소스 공개 의무는 발생하지 않습니다. 다만 번들된 GPL/LGPL 바이너리에 대해서는
-라이선스 전문 동봉 + 대응 소스 제공 의무가 있으며, 그 이행 방법(정확한 버전·소스 커밋 링크·written offer)은
-**[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** 에 정리되어 있습니다.
+mpv·ffmpeg는 앱에 링크되지 않고 **별도 실행 파일을 별도 프로세스로 호출**합니다. 번들된 두 구성 요소에는 각자의
+GPL/LGPL 조건이 적용되며, 배포자는 라이선스 전문과 함께 **완전한 대응 소스**를 다운로드와 같은 곳에서 제공해야 합니다.
+정확한 버전 · 확인된 소스 · 아직 확보하지 못한 부분은 **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** 에 있습니다.
 
-본 앱은 무료로 배포되며, 유료 판매 · 재배포는 [LICENSE](LICENSE) 제3조에 따라 허용되지 않습니다.
+앱 자체는 무료로 배포되며, 앱의 유료 판매 · 재배포는 [LICENSE](LICENSE) 제3조에 따라 허용되지 않습니다.
+이 제한은 **앱 코드에만** 적용되고, 함께 담긴 mpv(GPLv3+) · FFmpeg(LGPLv3)에는 적용되지 않습니다 (LICENSE 제4조).
 
 ## 알려진 제약 (v0.x)
 

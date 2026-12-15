@@ -1,7 +1,17 @@
+const { randomBytes } = require('node:crypto');
+const os = require('node:os');
+const path = require('node:path');
 const NodeMpv = require('node-mpv');
 
 const START_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
+
+// node-mpv 의 기본 주소(\\.\pipe\mpvserver)를 쓰면 이미 떠 있는 다른 mpv 에 붙어
+// 남의 재생을 조종하거나 종료시킬 수 있다. 실행마다 추측할 수 없는 이름을 새로 만든다.
+function createSocketPath() {
+  const name = `ssakssak-player-${process.pid}-${randomBytes(12).toString('hex')}`;
+  return process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
+}
 
 function withTimeout(promise, timeoutMs, message) {
   let timer;
@@ -123,6 +133,7 @@ class MpvController {
     const mpv = new NodeMpv(
       {
         binary: this.opts.mpvBinary,
+        socket: createSocketPath(),
         audio_only: false,
         time_update: 0.05,
         debug: false,

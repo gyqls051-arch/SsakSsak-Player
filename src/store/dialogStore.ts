@@ -17,10 +17,11 @@ interface FailureRequest extends FailureInfo {
 
 interface DialogState {
   confirm: ConfirmRequest | null;
-  failure: FailureRequest | null;
+  /** 아직 닫지 않은 실패 안내. 맨 앞 하나만 보여 주고 나머지는 순서대로 기다린다. */
+  failures: FailureRequest[];
 }
 
-export const useDialogStore = create<DialogState>(() => ({ confirm: null, failure: null }));
+export const useDialogStore = create<DialogState>(() => ({ confirm: null, failures: [] }));
 
 /** 되돌리기 어려운 동작 전에 묻는다. 확인하면 true. */
 export function askConfirm(request: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> {
@@ -40,9 +41,14 @@ export function askConfirm(request: Omit<ConfirmRequest, 'resolve'>): Promise<bo
 
 /** 무엇이 실패했는지 + 원인 + 해결 방법 + 다시 시도 + 접힌 상세. */
 export function showFailure(title: string, error: unknown, retry?: () => void) {
-  useDialogStore.setState({ failure: { title, retry, ...describeFailure(error) } });
+  const next: FailureRequest = { title, retry, ...describeFailure(error) };
+  useDialogStore.setState(({ failures }) => {
+    // 같은 실패가 반복되면 창을 쌓지 않고 최신 것으로 바꾼다.
+    const same = failures.findIndex((f) => f.title === next.title && f.detail === next.detail);
+    return { failures: same < 0 ? [...failures, next] : failures.map((f, i) => (i === same ? next : f)) };
+  });
 }
 
 export function closeFailure() {
-  useDialogStore.setState({ failure: null });
+  useDialogStore.setState(({ failures }) => ({ failures: failures.slice(1) }));
 }

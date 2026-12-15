@@ -5,12 +5,14 @@ import PromoBanner from './PromoBanner';
 
 interface Props {
   open: boolean;
+  /** 닫기 요청마다 바뀌는 번호. 이미 떠 있어도 '팝업이 떴다'고 다시 알린다. */
+  requestId: number;
   /** 변환 · 내보내기가 진행 중이면 종료 시 중단된다고 알린다. */
   working: boolean;
   onClose: () => void;
 }
 
-export default function ExitAdModal({ open, working, onClose }: Props) {
+export default function ExitAdModal({ open, requestId, working, onClose }: Props) {
   const cancelQuit = useCallback(() => {
     void window.offcut.app.cancelQuit();
     onClose();
@@ -19,7 +21,7 @@ export default function ExitAdModal({ open, working, onClose }: Props) {
 
   useEffect(() => {
     if (open) void window.offcut.app.quitPromptShown();
-  }, [open]);
+  }, [open, requestId]);
 
   if (!open) return null;
 

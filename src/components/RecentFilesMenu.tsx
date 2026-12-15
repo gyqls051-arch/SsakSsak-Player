@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRecentFiles } from '../hooks/useRecentFiles';
 import { askConfirm } from '../store/dialogStore';
-import { useSettingsStore } from '../store/settingsStore';
+import { focusAfterRemove, removeLabel } from '../utils/recentList';
 
 function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p;
@@ -9,7 +9,6 @@ function basename(p: string): string {
 
 export default function RecentFilesMenu({ onOpen }: { onOpen: (p: string) => void }) {
   const { files, remove, clear } = useRecentFiles();
-  const secret = useSettingsStore((s) => s.secret);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -29,8 +28,8 @@ export default function RecentFilesMenu({ onOpen }: { onOpen: (p: string) => voi
     };
   }, [open]);
 
-  // In secret mode the recent list is hidden entirely (no history shown).
-  if (secret || files.length === 0) return null;
+  // 시크릿 모드에서는 useRecentFiles 가 빈 목록을 준다.
+  if (files.length === 0) return null;
 
   return (
     <div className="relative" ref={rootRef}>
@@ -44,7 +43,7 @@ export default function RecentFilesMenu({ onOpen }: { onOpen: (p: string) => voi
       {open && (
         <div className="absolute right-0 top-full mt-1 w-80 bg-bg-elevated border border-white/10 rounded shadow-lg overflow-hidden z-50">
           <div className="max-h-80 overflow-y-auto">
-            {files.map((f) => (
+            {files.map((f, i) => (
               <div
                 key={f}
                 className="group flex items-center hover:bg-white/5"
@@ -60,9 +59,13 @@ export default function RecentFilesMenu({ onOpen }: { onOpen: (p: string) => voi
                   {basename(f)}
                 </button>
                 <button
-                  onClick={() => remove(f)}
+                  data-recent-remove
+                  onClick={() => {
+                    remove(f);
+                    focusAfterRemove(rootRef.current, i);
+                  }}
                   className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/60 hover:text-white text-xs px-3 py-2 -outline-offset-2"
-                  aria-label={`${basename(f)} 최근 목록에서 제거`}
+                  aria-label={removeLabel(f)}
                   title="목록에서 제거 (파일은 지우지 않음)"
                 >
                   ✕
@@ -81,7 +84,7 @@ export default function RecentFilesMenu({ onOpen }: { onOpen: (p: string) => voi
                 });
                 if (ok) clear();
               }}
-              className="text-xs text-white/40 hover:text-white">
+              className="text-xs text-white/60 hover:text-white">
               전체 지우기
             </button>
           </div>
