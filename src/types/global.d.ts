@@ -45,10 +45,19 @@ declare global {
     inputBitrate?: number;
   }
 
+  interface ExitPrompt {
+    /** 물을 때마다 바뀌는 번호. */
+    promptId: number;
+    /** 종료하면 중단되는 변환 · 내보내기가 있는지. */
+    working: boolean;
+  }
+
   interface TranscodeProgress {
     jobId: string;
     seconds: number;
     ratio: number;
+    /** 최종 파일을 저장하는 중. 이때부터는 취소할 수 없다. */
+    committing?: boolean;
   }
 
   interface FfprobeStream {
@@ -135,6 +144,7 @@ declare global {
       start: (
         params: TranscodeStartParams,
       ) => Promise<{ jobId: string; output: string; renamed: boolean } | { cancelled: true }>;
+      /** 취소가 받아들여졌으면 true. 이미 저장 중이거나 끝났으면 false. */
       cancel: () => Promise<boolean>;
       onProgress: (handler: (data: TranscodeProgress) => void) => () => void;
     };
@@ -211,10 +221,11 @@ declare global {
       openReleases: () => Promise<boolean>;
     };
     app: {
-      confirmQuit: () => Promise<void>;
-      cancelQuit: () => Promise<void>;
-      quitPromptShown: () => Promise<void>;
-      onExitAd: (handler: (info: { working: boolean }) => void) => () => void;
+      /** 세 응답 모두 지금 묻고 있는 promptId 일 때만 받아들여진다. */
+      confirmQuit: (promptId: number) => Promise<void>;
+      cancelQuit: (promptId: number) => Promise<void>;
+      quitPromptShown: (promptId: number) => Promise<void>;
+      onExitAd: (handler: (info: ExitPrompt) => void) => () => void;
       rendererReady: () => Promise<void>;
       onOpenFile: (handler: (path: string) => void) => () => void;
     };

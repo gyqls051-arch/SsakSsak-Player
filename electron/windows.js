@@ -251,13 +251,13 @@ async function warmupMpv() {
   }
 }
 
-function isWorking() {
-  return !!state.currentJob || state.activeExports > 0;
+function currentWork() {
+  return state.currentJob || state.activeExports > 0 ? state.workId : 0;
 }
 
 function createWindowQuitPrompt(win) {
   return createQuitPrompt({
-    isWorking,
+    currentWork,
     showPrompt: (info) => {
       if (!win.isDestroyed()) win.webContents.send('app:exit-ad', info);
     },
@@ -389,6 +389,7 @@ async function createMainWindow() {
 
 module.exports = {
   createMainWindow,
+  currentWork,
   getVideoWindow,
   ensureMpv,
   warmupMpv,

@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const state = require('./state.js');
 const {
@@ -87,16 +88,23 @@ async function detectEncoders(ffmpegBin, task) {
 /**
  * 변환 한 건의 등록표. 인코더를 조사하기 전부터 state.currentJob 에 올려,
  * 준비 중에도 종료 경고 · 취소 · 중복 시작 차단이 똑같이 동작하게 한다.
+ *
+ *   취소 가능(조사 · 변환) ──ffmpeg 성공──▶ 저장 중(committing)
+ *
+ * 취소를 받아들였으면(true) 파일은 저장되지 않고, 저장 중이면 취소를 거절한다(false).
  */
 function createTranscodeTask() {
   return {
+    jobId: randomUUID(),
     cancelled: false,
     proc: null,
     job: null,
     cancel() {
+      if (this.job?.committing) return false;
       this.cancelled = true;
       this.job?.cancel();
       try { this.proc?.kill(); } catch { /* already exited */ }
+      return true;
     },
   };
 }
@@ -261,7 +269,7 @@ function listPresets() {
 // ---------- job ----------
 
 class TranscodeJob {
-  constructor({ ffmpegBin, input, output, replace = null, presetKey, duration, inputBitrate, encoders, onProgress }) {
+  constructor({ ffmpegBin, input, output, replace = null, presetKey, duration, inputBitrate, encoders, onProgress, onCommitting }) {
     const preset = PRESET_MAP[presetKey];
     if (!preset) throw new Error(`Unknown preset: ${presetKey}`);
 
@@ -277,8 +285,11 @@ class TranscodeJob {
     this.encoders = Array.isArray(encoders) && encoders.length ? encoders : ['libopenh264'];
     this.duration = duration;
     this.onProgress = onProgress;
+    this.onCommitting = onCommitting;
     this.proc = null;
     this.cancelled = false;
+    /** 최종 파일을 저장하는 중. 이때부터는 취소할 수 없다. */
+    this.committing = false;
     this.stderrTail = [];
     this.usedEncoder = null;
   }
@@ -345,6 +356,8 @@ class TranscodeJob {
           void rejectOnce(new Error('트랜스코딩 실행 시간이 초과되었습니다'));
         } else if (code === 0) {
           this.usedEncoder = enc;
+          this.committing = true;
+          this.onCommitting?.();
           commitOutput(this.tempOutput, { path: this.output, replace: this.replace })
             .then((saved) => resolveOnce(recordGeneratedPath(saved)))
             .catch((error) => void rejectOnce(error));
@@ -373,6 +386,7 @@ class TranscodeJob {
   }
 
   cancel() {
+    if (this.committing) return;
     this.cancelled = true;
     if (this.proc) {
       // The child may have already exited between the close event and here.

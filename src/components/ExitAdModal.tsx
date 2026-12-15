@@ -1,29 +1,35 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { EXIT_BANNER } from '../data/promos';
 import { useModalFocus } from '../hooks/useModalFocus';
 import PromoBanner from './PromoBanner';
 
-interface Props {
-  open: boolean;
-  /** 닫기 요청마다 바뀌는 번호. 이미 떠 있어도 '팝업이 떴다'고 다시 알린다. */
-  requestId: number;
-  /** 변환 · 내보내기가 진행 중이면 종료 시 중단된다고 알린다. */
-  working: boolean;
+interface Props extends ExitPrompt {
+  /** 떠 있던 팝업이 작업 중단 확인으로 바뀐 것인지. */
+  switched: boolean;
   onClose: () => void;
 }
 
-export default function ExitAdModal({ open, requestId, working, onClose }: Props) {
+/** 바뀐 질문을 읽기 전에 두 번째 클릭이 '중단하고 종료'를 누르지 않게 잠깐 막는다. */
+const SWITCH_GUARD_MS = 700;
+
+/** 물을 때마다 key={promptId} 로 새로 띄워, 포커스가 항상 '계속' 쪽에서 시작한다. */
+export default function ExitAdModal({ promptId, working, switched, onClose }: Props) {
+  const [guarded, setGuarded] = useState(switched);
   const cancelQuit = useCallback(() => {
-    void window.offcut.app.cancelQuit();
+    void window.offcut.app.cancelQuit(promptId);
     onClose();
-  }, [onClose]);
-  const ref = useModalFocus<HTMLDivElement>(open, cancelQuit);
+  }, [promptId, onClose]);
+  const ref = useModalFocus<HTMLDivElement>(true, cancelQuit);
 
   useEffect(() => {
-    if (open) void window.offcut.app.quitPromptShown();
-  }, [open, requestId]);
+    void window.offcut.app.quitPromptShown(promptId);
+  }, [promptId]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!switched) return;
+    const id = window.setTimeout(() => setGuarded(false), SWITCH_GUARD_MS);
+    return () => window.clearTimeout(id);
+  }, [switched]);
 
   return (
     <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[60] p-4">
@@ -56,8 +62,9 @@ export default function ExitAdModal({ open, requestId, working, onClose }: Props
             {working ? '계속 작업' : '계속 사용'}
           </button>
           <button
-            onClick={() => window.offcut.app.confirmQuit()}
-            className="flex-1 py-3 text-sm font-semibold text-white bg-white/5 hover:bg-white/10 -outline-offset-2"
+            onClick={() => window.offcut.app.confirmQuit(promptId)}
+            disabled={guarded}
+            className="flex-1 py-3 text-sm font-semibold text-white bg-white/5 hover:bg-white/10 -outline-offset-2 disabled:opacity-40"
           >
             {working ? '중단하고 종료' : '종료'}
           </button>

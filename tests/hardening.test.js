@@ -36,6 +36,16 @@ test('외부 링크: 화면이 여는 주소는 모두 허용 목록에 있다',
   for (const url of urls) assert.ok(parseOfficialUrl(url), url);
 });
 
+test('광고: 이미지와 별개로 AD 표시가 항상 보이고, 관계를 암시하는 말을 쓰지 않는다', () => {
+  const banner = read('src/components/PromoBanner.tsx');
+  assert.match(banner, /<span[^>]*absolute[^>]*>\s*AD\s*<\/span>/);
+  assert.match(read('src/components/ExitAdModal.tsx'), /<PromoBanner /);
+  const banned = String.fromCharCode(0xc790, 0xb9e4); // 저장소에 그 낱말 자체를 남기지 않는다
+  for (const name of ['src/components/PromoBanner.tsx', 'src/components/ExitAdModal.tsx', 'src/data/promos.ts']) {
+    assert.ok(!read(name).includes(banned), name);
+  }
+});
+
 test('외부 링크: 연타는 한 번만 열고, 다른 주소는 거부한다', async () => {
   const opened = [];
   let time = 0;
@@ -71,6 +81,7 @@ test('XMP 저장: 새 파일 안내, 덮어쓰기 선택, 취소', async () => {
       identify: () => (exists ? 'id-1' : null),
       uniquePath: (p) => p,
       ask: async (options) => { prompt = options; return choice; },
+      verify: () => {},
     });
     return { prompt, target };
   };

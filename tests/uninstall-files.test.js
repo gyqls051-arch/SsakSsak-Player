@@ -1,0 +1,168 @@
+// 설치본 제거: 설치한 파일만 지우고 사용자가 설치 폴더에 넣어 둔 것은 남긴다. 빌드 기록도 함께 시험한다.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { assertAllListed, listAppFiles, renderAppFilesNsh } = require('../scripts/nsis-app-files.js');
+const { afterAllArtifactBuild } = require('../scripts/build-hooks.js');
+
+const root = path.join(__dirname, '..');
+const PRODUCT = '싹싹김치 플레이어';
+const APP_FILES = [
+  `${PRODUCT}.exe`, 'LICENSE', 'locales/ko.pak', 'resources/app.asar', 'resources/bin/mpv.exe',
+  'resources/app.asar.unpacked/node_modules/a/$b & c.node',
+];
+const ADDED = ['resources/app-update.yml', 'resources/elevate.exe', 'uninstallerIcon.ico', `Uninstall ${PRODUCT}.exe`];
+
+function temp(t) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ssakssak-설치-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+function put(dir, names, text = 'app') {
+  for (const name of names) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+}
+const win = (name) => name.replaceAll('/', '\\');
+
+test('제거 목록: 포장한 파일을 하나씩 지우고, 폴더는 안쪽부터 비어 있을 때만 지운다', (t) => {
+  const app = temp(t);
+  put(app, APP_FILES);
+  fs.mkdirSync(path.join(app, '빈 폴더'));
+  const nsh = renderAppFilesNsh(app, PRODUCT);
+
+  const deleted = [...nsh.matchAll(/^ {2}Delete "\$INSTDIR\\(.+)"$/gm)].map((m) => m[1]);
+  assert.deepEqual(deleted.sort(), [...APP_FILES, ...ADDED].map((n) => win(n).replace('$', '$$$$')).sort());
+
+  const removed = [...nsh.matchAll(/^ {2}RMDir "\$INSTDIR\\?(.*)"$/gm)].map((m) => m[1]);
+  assert.equal(removed.at(-1), '', '설치 폴더 자체는 마지막에');
+  assert.ok(removed.includes('빈 폴더'));
+  for (const dir of removed.slice(0, -1)) {
+    const parent = dir.includes('\\') ? dir.slice(0, dir.lastIndexOf('\\')) : '';
+    assert.ok(removed.indexOf(parent) > removed.indexOf(dir), `${dir} 는 ${parent || '$INSTDIR'} 보다 먼저`);
+  }
+
+  // 통째로 지우는 명령과 와일드카드 삭제가 어디에도 없다.
+  const script = `${nsh}\n${fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8')}`.replace(/^\s*#.*$/gm, '');
+  assert.doesNotMatch(script, /RMDir\s+\/r/i);
+  assert.doesNotMatch(script, /Delete\s+"[^"]*[*?]/i);
+
+  assertAllListed(app, nsh);
+  put(app, ['resources/나중에 생긴 파일']);
+  assert.throws(() => assertAllListed(app, nsh), /나중에 생긴 파일/);
+  assert.equal(listAppFiles(app).files.length, APP_FILES.length + 1);
+});
+
+test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 정의 제거를 쓴다', () => {
+  const { build } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(build.nsis.include, 'build/installer.nsh');
+  const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
+  // 이 매크로가 있으면 기본 동작(RMDir /r $INSTDIR)은 !else 쪽이라 컴파일되지 않는다.
+  assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
+});
+
+// electron-builder 가 받아 둔 makensis. 없으면(새 CI 등) 실행 시험만 건너뛴다.
+function findMakensis() {
+  const cache = path.join(process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache');
+  if (process.platform !== 'win32' || !fs.existsSync(cache)) return null;
+  const found = fs.readdirSync(cache, { recursive: true }).find((name) => /nsis-3[^\\]*\\Bin\\makensis\.exe$/i.test(name));
+  return found ? path.join(cache, found) : null;
+}
+const makensis = findMakensis();
+
+test('제거 실행: 실제 NSIS 로 만든 제거기가 사용자 파일을 남기고, 업데이트 중 막히면 되돌린다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
+  const work = temp(t);
+  const app = path.join(work, 'app');
+  put(app, APP_FILES);
+  const nsh = path.join(work, 'app-files.nsh');
+  fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+
+  // 레지스트리 · 바로가기 없이 customRemoveFiles 만 실행하는 작은 프로그램.
+  const exe = path.join(work, 'remove.exe');
+  const script = `
+Unicode true
+OutFile "${exe}"
+RequestExecutionLevel user
+SilentInstall silent
+!include LogicLib.nsh
+!include FileFunc.nsh
+Var updated
+!macro _isUpdated _a _b _t _f
+  StrCmp $updated "1" \`\${_t}\` \`\${_f}\`
+!macroend
+!define isUpdated \`"" isUpdated ""\`
+!include "${path.join(root, 'build', 'installer.nsh')}"
+Section
+  ReadEnvStr $updated SSAK_TEST_UPDATED
+  !insertmacro customRemoveFiles
+SectionEnd
+`;
+  const nsisDir = path.dirname(path.dirname(makensis));
+  execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
+    input: script,
+    cwd: work,
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+  });
+
+  const USER_FILES = ['내 영상.mp4', 'my-tool.exe', 'resources/메모.txt', 'resources/bin/다른도구.exe', '내 폴더/a.txt'];
+  const install = () => {
+    const dir = path.join(work, `설치 ${fs.readdirSync(work).length}`);
+    put(dir, [...APP_FILES, ...ADDED]);
+    return dir;
+  };
+  const run = (dir, updated) => spawnSync(exe, [`/D=${dir}`], {
+    windowsVerbatimArguments: true,
+    env: { ...process.env, SSAK_TEST_UPDATED: updated ? '1' : '0' },
+  }).status;
+  const files = (dir) => listAppFiles(dir).files;
+
+  for (const updated of [false, true]) {
+    const mixed = install();
+    put(mixed, USER_FILES, 'mine');
+    assert.equal(run(mixed, updated), 0);
+    assert.deepEqual(files(mixed), USER_FILES.map(win).sort());
+    for (const name of USER_FILES) assert.equal(fs.readFileSync(path.join(mixed, name), 'utf8'), 'mine');
+    assert.ok(!fs.existsSync(path.join(mixed, 'locales')), '비게 된 앱 폴더는 지운다');
+
+    const clean = install();
+    assert.equal(run(clean, updated), 0);
+    assert.ok(!fs.existsSync(clean), '앱 파일만 있었으면 설치 폴더까지 사라진다');
+  }
+
+  // 앱 파일 하나가 사용 중이면 업데이트를 멈추고 모두 제자리에 되돌린다.
+  const busy = install();
+  put(busy, USER_FILES, 'mine');
+  const before = files(busy);
+  const locked = path.join(busy, 'resources', 'bin', 'mpv.exe');
+  const status = execFileSync('pwsh', ['-NoProfile', '-Command', `
+    $lock = [IO.File]::Open('${locked}', 'Open', 'Read', 'None')
+    try { $p = Start-Process -FilePath '${exe}' -ArgumentList '/D=${busy}' -Wait -PassThru; $p.ExitCode } finally { $lock.Dispose() }`,
+  ], { env: { ...process.env, SSAK_TEST_UPDATED: '1' }, encoding: 'utf8' }).trim();
+  assert.notEqual(status, '0');
+  assert.deepEqual(files(busy), before);
+});
+
+test('빌드 기록: 이번 빌드가 설치 파일을 만들었을 때만 쓴다', async (t) => {
+  const out = temp(t);
+  const installer = path.join(out, 'SsakSsak-Player-Setup.exe');
+  put(out, ['SsakSsak-Player-Setup.exe', 'win-unpacked/LICENSE']);
+  fs.writeFileSync(path.join(out, 'app-files.nsh'), renderAppFilesNsh(path.join(out, 'win-unpacked'), PRODUCT));
+  const info = path.join(out, 'build-info.json');
+  fs.writeFileSync(info, '이전 기록');
+
+  for (const artifactPaths of [[], undefined, [path.join(out, 'other.exe'), `${installer}.blockmap`]]) {
+    assert.deepEqual(await afterAllArtifactBuild({ outDir: out, artifactPaths }), []);
+    assert.equal(fs.readFileSync(info, 'utf8'), '이전 기록');
+  }
+  await afterAllArtifactBuild({ outDir: out, artifactPaths: [installer] });
+  assert.match(JSON.parse(fs.readFileSync(info, 'utf8')).commit, /^[0-9a-f]{40}$/);
+
+  // 제거 목록에 없는 파일이 담긴 설치본은 기록하지 않고 실패한다.
+  put(out, ['win-unpacked/unlisted.dll']);
+  await assert.rejects(afterAllArtifactBuild({ outDir: out, artifactPaths: [installer] }), /unlisted\.dll/);
+});

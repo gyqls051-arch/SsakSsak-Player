@@ -98,9 +98,8 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewCapture, setPreviewCapture] = useState<Capture | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
-  const [exitAdOpen, setExitAdOpen] = useState(false);
-  const [exitWorking, setExitWorking] = useState(false);
-  const [exitRequestId, setExitRequestId] = useState(0);
+  /** switched: 종료를 누른 사이 작업이 시작돼 같은 자리에서 다시 묻는 경우. */
+  const [exitPrompt, setExitPrompt] = useState<(ExitPrompt & { switched: boolean }) | null>(null);
   const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failures.length > 0);
   const [busy, setBusy] = useState<string | null>(null);
   const [capturePulse, setCapturePulse] = useState(0);
@@ -146,9 +145,7 @@ export default function App() {
         if (s.filename && !useSettingsStore.getState().secret) {
           savePosition(s.filename, s.position, s.duration);
         }
-        setExitWorking(!!info?.working);
-        setExitRequestId((n) => n + 1);
-        setExitAdOpen(true);
+        setExitPrompt((prev) => ({ ...info, switched: prev !== null }));
       }),
     [],
   );
@@ -190,7 +187,7 @@ export default function App() {
     helpOpen ||
     updateOpen ||
     previewCapture !== null ||
-    exitAdOpen ||
+    exitPrompt !== null ||
     dialogOpen;
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
@@ -1062,13 +1059,10 @@ export default function App() {
         onClose={() => setPreviewCapture(null)}
         onRevealInFolder={(p) => window.offcut.capture.reveal(p)}
       />
-      <DialogHost suspended={exitAdOpen} />
-      <ExitAdModal
-        open={exitAdOpen}
-        requestId={exitRequestId}
-        working={exitWorking}
-        onClose={() => setExitAdOpen(false)}
-      />
+      <DialogHost suspended={exitPrompt !== null} />
+      {exitPrompt && (
+        <ExitAdModal key={exitPrompt.promptId} {...exitPrompt} onClose={() => setExitPrompt(null)} />
+      )}
     </div>
   );
 }

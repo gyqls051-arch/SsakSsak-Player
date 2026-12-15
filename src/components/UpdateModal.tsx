@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { showFailure } from '../store/dialogStore';
 import { describeFailure, type FailureInfo } from '../utils/errors';
+import { createUpdateSession, EMPTY_UPDATE_VIEW, type UpdateView } from '../utils/updateSession';
 import FailureDetail from './FailureDetail';
 
 interface Props {
@@ -9,67 +10,27 @@ interface Props {
   onClose: () => void;
 }
 
-type Check =
-  | { state: 'idle' | 'checking' }
-  | { state: 'done'; latestVersion: string; updateAvailable: boolean }
-  | { state: 'failed'; failure: FailureInfo };
-
 export default function UpdateModal({ open, onClose }: Props) {
-  const [info, setInfo] = useState<{ version: string; autoUpdate: boolean } | null>(null);
-  const [infoFailed, setInfoFailed] = useState(false);
-  const [check, setCheck] = useState<Check>({ state: 'idle' });
-  const [pageNotice, setPageNotice] = useState<string | null>(null);
-  // 창을 닫거나 다시 열면 번호가 바뀌어, 늦게 도착한 이전 응답을 버린다.
-  const sessionRef = useRef(0);
+  const [view, setView] = useState<UpdateView<FailureInfo>>(EMPTY_UPDATE_VIEW);
+  const sessionRef = useRef<ReturnType<typeof createUpdateSession<FailureInfo>> | null>(null);
   const ref = useModalFocus<HTMLDivElement>(open, onClose);
-
-  const loadInfo = useCallback(async () => {
-    const session = sessionRef.current;
-    setInfoFailed(false);
-    try {
-      const next = await window.offcut.updates.info();
-      if (session === sessionRef.current) setInfo(next);
-    } catch {
-      if (session === sessionRef.current) setInfoFailed(true);
-    }
-  }, []);
 
   useEffect(() => {
     if (!open) return;
-    setCheck({ state: 'idle' });
-    setPageNotice(null);
-    void loadInfo();
-    return () => {
-      sessionRef.current += 1;
-    };
-  }, [open, loadInfo]);
-
-  const runCheck = useCallback(async () => {
-    const session = sessionRef.current;
-    setCheck({ state: 'checking' });
-    let next: Check;
-    try {
-      next = { state: 'done', ...(await window.offcut.updates.check()) };
-    } catch (e) {
-      next = { state: 'failed', failure: describeFailure(e) };
-    }
-    if (session === sessionRef.current) setCheck(next);
-  }, []);
-
-  const openReleases = useCallback(async () => {
-    const session = sessionRef.current;
-    setPageNotice(null);
-    try {
-      const opened = await window.offcut.updates.openReleases();
-      if (!opened && session === sessionRef.current) {
-        setPageNotice('방금 브라우저에서 열었어요. 보이지 않으면 잠시 뒤 다시 눌러 주세요.');
-      }
-    } catch (e) {
-      showFailure('릴리스 페이지를 열지 못했어요', e);
-    }
-  }, []);
+    setView(EMPTY_UPDATE_VIEW);
+    const session = createUpdateSession<FailureInfo>({
+      api: window.offcut.updates,
+      onChange: setView,
+      onOpenFailure: (e) => showFailure('릴리스 페이지를 열지 못했어요', e),
+      describe: describeFailure,
+    });
+    sessionRef.current = session;
+    void session.loadInfo();
+    return () => session.dispose();
+  }, [open]);
 
   if (!open) return null;
+  const { info, infoFailed, check, alreadyOpened } = view;
   const checking = check.state === 'checking';
 
   return (
@@ -105,7 +66,7 @@ export default function UpdateModal({ open, onClose }: Props) {
               {info?.version ?? (infoFailed ? '읽지 못했어요' : '확인 중…')}
             </span>
             {infoFailed && !info && (
-              <button onClick={() => void loadInfo()} className="ml-2 text-xs underline underline-offset-4">
+              <button onClick={() => void sessionRef.current?.loadInfo()} className="ml-2 text-xs underline underline-offset-4">
                 다시 읽기
               </button>
             )}
@@ -137,17 +98,21 @@ export default function UpdateModal({ open, onClose }: Props) {
                 <FailureDetail {...check.failure} />
               </div>
             )}
-            {pageNotice && <p className="mt-2 text-white/80">{pageNotice}</p>}
+            {alreadyOpened && (
+              <p className="mt-2 text-white/80">
+                방금 브라우저에서 열었어요. 보이지 않으면 잠시 뒤 다시 눌러 주세요.
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 px-5 py-3 border-t border-white/5">
-          <button onClick={() => void openReleases()} className="dialog-btn">
+          <button onClick={() => void sessionRef.current?.openReleases()} className="dialog-btn">
             릴리스 페이지 열기
           </button>
           <button
             data-autofocus
             onClick={() => {
-              if (!checking) void runCheck();
+              if (!checking) void sessionRef.current?.runCheck();
             }}
             aria-disabled={checking}
             className={`dialog-btn dialog-btn-primary ${checking ? 'opacity-40 cursor-not-allowed' : ''}`}

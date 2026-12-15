@@ -24,6 +24,9 @@ const {
   waveformWithFfmpeg,
   canonicalExistingPath,
   canonicalOutputPath,
+  approvedReplacement,
+  assertNotSource,
+  assertSidecarTarget,
   commitOutput,
   createTempPath,
   fileIdentity,
@@ -59,6 +62,11 @@ function isPathUnderApprovedDir(pathKeyValue) {
   return false;
 }
 
+function assertOutputExt(resolved, allowedExts) {
+  const ext = path.extname(resolved).toLowerCase();
+  if (!allowedExts.has(ext)) throw new Error(`허용되지 않은 출력 형식입니다: ${ext || '(확장자 없음)'}`);
+}
+
 /**
  * 승인된 출력 경로를 { path, replace } 로 바꾼다. 허락은 한 번만 쓴다.
  * replace 는 허락할 때 있던 파일의 식별값이고, 없었으면 null(새 파일로만 저장)이다.
@@ -66,10 +74,7 @@ function isPathUnderApprovedDir(pathKeyValue) {
  */
 function takeOutputTarget(output, allowedExts = ALLOWED_OUTPUT_EXTS) {
   const resolved = canonicalOutputPath(output);
-  const ext = path.extname(resolved).toLowerCase();
-  if (!allowedExts.has(ext)) {
-    throw new Error(`허용되지 않은 출력 형식입니다: ${ext || '(확장자 없음)'}`);
-  }
+  assertOutputExt(resolved, allowedExts);
   const key = pathKey(resolved);
   if (!state.approvedOutputPaths.has(key) && !isPathUnderApprovedDir(key)) {
     throw new Error('사용자가 승인하지 않은 출력 경로입니다');
@@ -109,14 +114,17 @@ async function askUser(options) {
 }
 
 // 렌더러가 직접 적어 보낸 출력 경로는 저장 창을 거치지 않았으므로, 새 위치이거나
-// 기존 파일을 덮어쓸 때 사용자에게 확인받은 뒤에만 승인 목록에 넣는다.
-async function confirmOutputPath(output) {
+// 기존 파일을 덮어쓸 때 사용자에게 확인받는다. 허락은 공용 승인 목록에 넣지 않고 돌려준
+// { path, replace } 에만 담기므로, 취소 · 실패한 작업의 허락이 다음 작업에 남지 않는다.
+// 취소하면 null.
+async function confirmOutputTarget(output) {
   const resolved = canonicalOutputPath(output);
+  assertOutputExt(resolved, ALLOWED_OUTPUT_EXTS);
   const key = pathKey(resolved);
   const existing = fileIdentity(resolved); // 묻기 전에 본 파일만 덮어쓰도록 기억한다
   const exists = existing !== null;
-  const approved = state.approvedOutputPaths.has(key) || isPathUnderApprovedDir(key);
-  if (approved && !exists) return true;
+  const approved = state.approvedOutputPaths.delete(key) || isPathUnderApprovedDir(key);
+  if (approved && !exists) return { path: resolved, replace: null };
   const choice = await askUser({
     type: exists ? 'warning' : 'question',
     message: exists ? '같은 이름의 파일이 이미 있습니다' : '이 위치에 저장할까요?',
@@ -125,9 +133,7 @@ async function confirmOutputPath(output) {
     defaultId: exists ? 1 : 0,
     cancelId: 1,
   });
-  if (choice !== 0) return false;
-  state.approvedOutputPaths.set(key, existing);
-  return true;
+  return choice === 0 ? { path: resolved, replace: existing } : null;
 }
 
 function assertTrustedIpcEvent(event) {
@@ -195,10 +201,30 @@ function createCoalescingRunner(label) {
   });
 }
 
+/**
+ * 구간 작업 세 가지의 공통 검사. 저장 허락을 가장 먼저 꺼내 쓰므로, 뒤의 검사에서 거부돼도
+ * 허락이 남지 않는다.
+ */
+function prepareClip(params, allowedExts) {
+  if (!params || !params.input || !params.output) throw new Error('입력/출력 경로 누락');
+  const target = takeOutputTarget(params.output, allowedExts);
+  const ffmpegBin = resolveBinary('ffmpeg.exe');
+  if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
+  const safeInput = validateMediaInput(params.input);
+  assertNotSource(safeInput, target.path);
+  const start = Number(params.start);
+  const end = Number(params.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    throw new Error('잘못된 시작/끝 시각');
+  }
+  return { ffmpegBin, safeInput, target, start, end };
+}
+
 // 준비 단계(인코더 조사)부터 '작업 중'으로 세어, 그때 종료해도 경고가 나오게 한다.
 function runExport(target, run) {
   return withOutput(target, async () => {
     state.activeExports += 1;
+    state.workId += 1;
     try {
       return savedResult(target, await run());
     } finally {
@@ -314,11 +340,13 @@ function registerIpc() {
 
   secureHandle('dialog:saveFile', async (_evt, opts) => {
     if (!state.mainWindow) return null;
+    const openedAt = Date.now();
     const result = await dialog.showSaveDialog(state.mainWindow, opts || {});
     if (result.canceled || !result.filePath) return null;
     const approved = canonicalOutputPath(result.filePath);
-    // 이미 있는 파일을 골랐다면 저장 창이 덮어쓰기를 확인받은 것이다. 그 파일만 교체한다.
-    state.approvedOutputPaths.set(pathKey(approved), fileIdentity(approved));
+    // 창을 열기 전부터 있던 파일을 골랐다면 저장 창이 덮어쓰기를 확인받은 것이다. 그 파일만
+    // 교체한다. 창이 떠 있는 동안이나 닫힌 직후에 생긴 파일은 교체하지 않고 새 이름으로 저장한다.
+    state.approvedOutputPaths.set(pathKey(approved), approvedReplacement(approved, openedAt));
     return approved;
   });
 
@@ -677,18 +705,21 @@ function registerIpc() {
     if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
     if (!params.input || !params.output || !params.presetKey) throw new Error('필수 파라미터 누락');
     const safeInput = validateMediaInput(params.input);
-    if (pathKey(canonicalExistingPath(safeInput)) === pathKey(canonicalOutputPath(params.output))) {
-      throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
-    }
-    if (!(await confirmOutputPath(params.output))) return { cancelled: true };
-    if (stopped()) return { cancelled: true };
-    const target = takeOutputTarget(params.output);
+    assertNotSource(safeInput, params.output);
+    const target = await confirmOutputTarget(params.output);
+    if (!target || stopped()) return { cancelled: true };
+    assertNotSource(safeInput, target.path); // 묻는 사이 이름이 원본으로 바뀌었을 수 있다
 
     return withOutput(target, async () => {
       const encoders = await detectEncoders(ffmpegBin, task);
       if (stopped()) return { cancelled: true };
 
-      const jobId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const { jobId } = task;
+      const sendProgress = (p) => {
+        if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+          state.mainWindow.webContents.send('transcode:progress', { jobId, ...p });
+        }
+      };
       const job = new TranscodeJob({
         ffmpegBin,
         input: safeInput,
@@ -698,11 +729,8 @@ function registerIpc() {
         duration: params.duration || 0,
         inputBitrate: params.inputBitrate || 0,
         encoders,
-        onProgress: (p) => {
-          if (state.mainWindow && !state.mainWindow.isDestroyed()) {
-            state.mainWindow.webContents.send('transcode:progress', { jobId, ...p });
-          }
-        },
+        onProgress: sendProgress,
+        onCommitting: () => sendProgress({ seconds: params.duration || 0, ratio: 1, committing: true }),
       });
       task.job = job;
       try {
@@ -718,16 +746,15 @@ function registerIpc() {
     if (state.currentJob) throw new Error('이미 진행 중인 트랜스코딩이 있습니다');
     const task = createTranscodeTask();
     state.currentJob = task;
+    state.workId += 1;
     try {
       return await runTranscode(params, task);
     } finally {
       state.currentJob = null;
     }
   });
-  secureHandle('transcode:cancel', () => {
-    state.currentJob?.cancel();
-    return true;
-  });
+  // 취소가 실제로 받아들여졌을 때만 true. 파일을 저장하는 단계에 들어갔거나 이미 끝났으면 false.
+  secureHandle('transcode:cancel', () => state.currentJob?.cancel() ?? false);
 
   // ---------- Markers (Premiere XMP) ----------
   secureHandle('markers:exportXmp', async (_evt, params) => {
@@ -750,6 +777,7 @@ function registerIpc() {
       identify: fileIdentity,
       uniquePath,
       ask: askUser,
+      verify: assertSidecarTarget,
       write: (target, content, commitOptions) =>
         writeFileAtomic(target, content, { encoding: 'utf8' }, commitOptions),
     });
@@ -766,17 +794,7 @@ function registerIpc() {
 
   // ---------- Lossless clip extract ----------
   secureHandle('clip:extract', async (_evt, params) => {
-    const ffmpegBin = resolveBinary('ffmpeg.exe');
-    if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
-    if (!params || !params.input || !params.output) throw new Error('입력/출력 경로 누락');
-    const safeInput = validateMediaInput(params.input);
-    const target = takeOutputTarget(params.output);
-    if (pathKey(safeInput) === pathKey(target.path)) throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
-    const start = Number(params.start);
-    const end = Number(params.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      throw new Error('잘못된 시작/끝 시각');
-    }
+    const { ffmpegBin, safeInput, target, start, end } = prepareClip(params);
 
     return runExport(target, () => runFfmpegAtomic(ffmpegBin, (tempPath) => [
       '-y',
@@ -795,17 +813,7 @@ function registerIpc() {
   // Unlike clip:extract (-c copy, fast but cuts on keyframes), this re-encodes
   // the In/Out range to a universally-playable H.264 MP4 with exact endpoints.
   secureHandle('clip:export', async (_evt, params) => {
-    const ffmpegBin = resolveBinary('ffmpeg.exe');
-    if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
-    if (!params || !params.input || !params.output) throw new Error('입력/출력 경로 누락');
-    const safeInput = validateMediaInput(params.input);
-    const target = takeOutputTarget(params.output, new Set(['.mp4']));
-    if (pathKey(safeInput) === pathKey(target.path)) throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
-    const start = Number(params.start);
-    const end = Number(params.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      throw new Error('잘못된 시작/끝 시각');
-    }
+    const { ffmpegBin, safeInput, target, start, end } = prepareClip(params, new Set(['.mp4']));
     const dur = end - start;
 
     return runExport(target, async () => {
@@ -833,17 +841,7 @@ function registerIpc() {
   // paletteuse 2단 필터를 한 커맨드로, WebP는 libwebp 무한 루프.
   const GIF_MAX_SEC = 30;
   secureHandle('clip:gif', async (_evt, params) => {
-    const ffmpegBin = resolveBinary('ffmpeg.exe');
-    if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
-    if (!params || !params.input || !params.output) throw new Error('입력/출력 경로 누락');
-    const safeInput = validateMediaInput(params.input);
-    const target = takeOutputTarget(params.output, new Set(['.gif', '.webp']));
-    if (pathKey(safeInput) === pathKey(target.path)) throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
-    const start = Number(params.start);
-    const end = Number(params.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-      throw new Error('잘못된 시작/끝 시각');
-    }
+    const { ffmpegBin, safeInput, target, start, end } = prepareClip(params, new Set(['.gif', '.webp']));
     if (end - start > GIF_MAX_SEC) {
       throw new Error(`GIF/WebP는 최대 ${GIF_MAX_SEC}초까지 지원합니다`);
     }
@@ -930,9 +928,9 @@ function registerIpc() {
 
   // ---------- App lifecycle ----------
   // 종료 팝업의 상태 전이는 quit-prompt.js 가 맡는다.
-  secureHandle('app:confirmQuit', () => state.quitPrompt?.confirm());
-  secureHandle('app:quitPromptShown', () => state.quitPrompt?.shown());
-  secureHandle('app:cancelQuit', () => state.quitPrompt?.cancel());
+  secureHandle('app:confirmQuit', (_evt, promptId) => state.quitPrompt?.confirm(promptId));
+  secureHandle('app:quitPromptShown', (_evt, promptId) => state.quitPrompt?.shown(promptId));
+  secureHandle('app:cancelQuit', (_evt, promptId) => state.quitPrompt?.cancel(promptId));
 
   // 렌더러가 구독 준비를 마친 뒤 호출. 현재 navigation에 대기 중인 argv
   // 파일들을 순서대로 전달한다.
