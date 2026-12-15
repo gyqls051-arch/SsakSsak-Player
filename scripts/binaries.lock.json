@@ -1,0 +1,37 @@
+{
+  "comment": "번들 바이너리 고정 목록. 값은 업스트림 릴리스의 공식 checksum/digest 이며, 버전을 올리면 THIRD_PARTY_LICENSES.md 도 함께 갱신한다 (tests/supply-chain.test.js 가 일치를 검사).",
+  "archives": [
+    {
+      "id": "ffmpeg",
+      "version": "n9.1-7-gb19b76de55",
+      "tag": "autobuild-2026-11-30-12-45",
+      "file": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
+      "sha256": "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7",
+      "sourceCommit": "b19b76de5528db185d0887a931957afbb16d3194",
+      "files": {
+        "avcodec-63.dll": "5d63eaf7bf12296f446f312941913a77ca8b8d70e306a2fdeeddac1a44d9c901",
+        "avdevice-63.dll": "4fe17f51949dbde9fc08e3d8c695e0fa3429c260241e3aae51a16d2295ac4390",
+        "avfilter-12.dll": "28b43e91112e5b1ecbb158cdcefa680b29f349686dad907ff1b94ee8b870d854",
+        "avformat-63.dll": "f77d4dd6336ff681dc06dc59fb2614ab509b74ad7868fccd7d29f04c1fbd28c9",
+        "avutil-61.dll": "fba5a5e5ece08519a1b6709e91684752a42d360fcca48c0d32b232a65c7d6622",
+        "ffmpeg.exe": "dad2a1d12c583d300302b7ae800b18c862272023e1e8e1530df9e9ed02191a44",
+        "ffprobe.exe": "5197b2ea04338057856e05115f3a2a4f50d598bc860beb488baef559bc4f224e",
+        "swresample-7.dll": "58e17294bf566bb83948688b8209432c0a6f1c6a79d11cf51c11f7b648872159",
+        "swscale-10.dll": "061ea3bb6bdcb01349e38f4040a9539585102bc629d76f480bf4989e8658fa27"
+      }
+    },
+    {
+      "id": "mpv",
+      "version": "v0.42.0",
+      "tag": "v0.42.0",
+      "file": "mpv-v0.42.0-x86_64-w64-mingw32-full.zip",
+      "url": "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip",
+      "sha256": "c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd",
+      "sourceCommit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3",
+      "files": {
+        "mpv.exe": "dd3e3adb8987bf88fc26d5f7d9cf9b5b096980f86b63698c3b1e2f34c654fe3b"
+      }
+    }
+  ]
+}

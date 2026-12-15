@@ -1,4 +1,4 @@
-// ESLint flat config for OFFCUT Player.
+// ESLint flat config for 싹싹김치 플레이어.
 // Install the devDependencies listed in package.json, then run `npm run lint`.
 const js = require('@eslint/js');
 const tseslint = require('typescript-eslint');
@@ -7,15 +7,12 @@ const globals = require('globals');
 
 module.exports = tseslint.config(
   {
-    // Build output, deps, vendored binaries, and tsc-generated config
-    // artifacts (vite.config.js/.d.ts는 vite.config.ts의 빌드 산출물).
+    // Build output, deps, vendored binaries.
     ignores: [
       'dist/**',
       'release/**',
       'node_modules/**',
       'resources/**',
-      'vite.config.js',
-      'vite.config.d.ts',
     ],
   },
 
@@ -43,7 +40,7 @@ module.exports = tseslint.config(
 
   // Electron main process and CJS config files run on Node (CommonJS).
   {
-    files: ['electron/**/*.js', 'eslint.config.js', 'electron-launcher.js', 'scripts/**/*.js', 'tests/**/*.js'],
+    files: ['electron/**/*.js', 'eslint.config.js', 'electron-launcher.js', 'scripts/**/*.js', 'tests/**/*.{js,cjs}'],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,

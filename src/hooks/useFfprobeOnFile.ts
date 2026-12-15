@@ -6,12 +6,10 @@ import { usePlayerStore } from '../store/playerStore';
  * call to repopulate info. Captures are NOT cleared — they're scoped per video
  * (by videoPath) and persisted, so they reappear when you return to a file.
  */
-export function useFfprobeOnFile(filename: string | null, onError: (msg: string) => void) {
+export function useFfprobeOnFile(filename: string | null) {
   const setFfprobe = usePlayerStore((s) => s.setFfprobe);
   const clearAB = usePlayerStore((s) => s.clearAB);
   const tokenRef = useRef(0);
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
 
   useEffect(() => {
     const token = ++tokenRef.current;
@@ -24,9 +22,9 @@ export function useFfprobeOnFile(filename: string | null, onError: (msg: string)
       .then((info) => {
         if (token === tokenRef.current) setFfprobe(info);
       })
-      .catch((e) => {
-        if (token !== tokenRef.current) return;
-        onErrorRef.current(`ffprobe: ${e instanceof Error ? e.message : String(e)}`);
+      .catch(() => {
+        // 재생에는 지장이 없으므로 창을 띄우지 않고 정보 탭에서 알린다.
+        if (token === tokenRef.current) setFfprobe(null, true);
       });
 
     return () => {

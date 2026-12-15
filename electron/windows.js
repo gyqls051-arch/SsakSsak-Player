@@ -343,7 +343,9 @@ async function createMainWindow() {
     if (state.exitConfirmed || state.isQuitting) return;
     event.preventDefault();
     if (state.mainWindow && !state.mainWindow.isDestroyed()) {
-      state.mainWindow.webContents.send('app:exit-ad');
+      state.mainWindow.webContents.send('app:exit-ad', {
+        working: !!state.currentJob || state.activeExports > 0,
+      });
     }
     if (state.quitPromptTimer) clearTimeout(state.quitPromptTimer);
     state.quitPromptTimer = setTimeout(() => {

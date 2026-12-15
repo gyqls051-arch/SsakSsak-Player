@@ -11,6 +11,8 @@ import { useNotesStore } from '../store/notesStore';
 interface Props {
   onPreviewCapture: (c: Capture) => void;
   onExportXmp: () => void;
+  onCopied: () => void;
+  onSaved: (path: string) => void;
   onOpenFile: (path: string) => void;
   onOpenFolder: () => void;
   onAddNote: () => void;
@@ -22,6 +24,8 @@ type Tab = 'info' | 'captures' | 'folder' | 'notes';
 export default function SidePanel({
   onPreviewCapture,
   onExportXmp,
+  onCopied,
+  onSaved,
   onOpenFile,
   onOpenFolder,
   onAddNote,
@@ -47,7 +51,7 @@ export default function SidePanel({
   }, [lastAddedNote]);
 
   const tabClass = (t: Tab) =>
-    `flex-1 py-2.5 text-xs transition ${
+    `flex-1 py-2.5 text-xs transition -outline-offset-2 ${
       tab === t
         ? 'text-white border-b-2 border-accent -mb-px'
         : 'text-white/40 hover:text-white/70'
@@ -55,17 +59,37 @@ export default function SidePanel({
 
   return (
     <aside className="w-80 shrink-0 border-l border-white/10 bg-bg-surface flex flex-col">
-      <div className="flex border-b border-white/5">
-        <button onClick={() => setTab('info')} className={tabClass('info')}>
+      <div className="flex border-b border-white/5" role="tablist" aria-label="사이드 패널">
+        <button
+          role="tab"
+          aria-selected={tab === 'info'}
+          onClick={() => setTab('info')}
+          className={tabClass('info')}
+        >
           정보
         </button>
-        <button onClick={() => setTab('notes')} className={tabClass('notes')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'notes'}
+          onClick={() => setTab('notes')}
+          className={tabClass('notes')}
+        >
           메모 {noteCount > 0 && <span className="text-accent">{noteCount}</span>}
         </button>
-        <button onClick={() => setTab('captures')} className={tabClass('captures')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'captures'}
+          onClick={() => setTab('captures')}
+          className={tabClass('captures')}
+        >
           캡처 {captureCount > 0 && <span className="text-accent">{captureCount}</span>}
         </button>
-        <button onClick={() => setTab('folder')} className={tabClass('folder')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'folder'}
+          onClick={() => setTab('folder')}
+          className={tabClass('folder')}
+        >
           폴더
         </button>
       </div>
@@ -73,7 +97,12 @@ export default function SidePanel({
         {tab === 'info' && <InfoTab />}
         {tab === 'notes' && <NotesTab onAddNote={onAddNote} onExportNotes={onExportNotes} />}
         {tab === 'captures' && (
-          <CapturesTab onPreview={onPreviewCapture} onExportXmp={onExportXmp} />
+          <CapturesTab
+            onPreview={onPreviewCapture}
+            onExportXmp={onExportXmp}
+            onCopied={onCopied}
+            onSaved={onSaved}
+          />
         )}
         {tab === 'folder' && <FolderTab onOpen={onOpenFile} onOpenFolder={onOpenFolder} />}
       </div>

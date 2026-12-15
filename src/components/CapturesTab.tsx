@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { useCaptureStore, type Capture } from '../store/captureStore';
 import { usePlayerStore } from '../store/playerStore';
+import { askConfirm, showFailure } from '../store/dialogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { formatTime, captureUrl } from '../utils/format';
 
 interface Props {
   onPreview: (c: Capture) => void;
   onExportXmp: () => void;
+  onCopied: () => void;
+  onSaved: (path: string) => void;
 }
 
 async function openCaptureFolder() {
@@ -15,7 +18,8 @@ async function openCaptureFolder() {
 }
 
 // Render the given captures into a single grid image and save it to disk.
-async function exportContactSheet(caps: Capture[]) {
+// 저장한 경로를, 취소하면 null 을 돌려준다.
+async function exportContactSheet(caps: Capture[]): Promise<string | null> {
   const loaded = (
     await Promise.all(
       caps.map(
@@ -29,7 +33,7 @@ async function exportContactSheet(caps: Capture[]) {
       ),
     )
   ).filter((x): x is { im: HTMLImageElement; c: Capture } => x !== null);
-  if (loaded.length === 0) return;
+  if (loaded.length === 0) throw new Error('캡처 이미지 파일을 찾을 수 없습니다');
 
   const cols = Math.min(3, loaded.length);
   const cellW = 480;
@@ -45,7 +49,7 @@ async function exportContactSheet(caps: Capture[]) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) throw new Error('시트 이미지를 만들 수 없습니다');
   ctx.fillStyle = '#0a0a0a';
   ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#ffffff';
@@ -65,11 +69,11 @@ async function exportContactSheet(caps: Capture[]) {
     defaultPath: 'contact_sheet.png',
     filters: [{ name: 'PNG', extensions: ['png'] }],
   });
-  if (!out) return;
-  await window.offcut.capture.saveImage(canvas.toDataURL('image/png'), out);
+  if (!out) return null;
+  return (await window.offcut.capture.saveImage(canvas.toDataURL('image/png'), out)).path;
 }
 
-export default function CapturesTab({ onPreview, onExportXmp }: Props) {
+export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved }: Props) {
   const filename = usePlayerStore((s) => s.filename);
   const allCaptures = useCaptureStore((s) => s.captures);
   const remove = useCaptureStore((s) => s.remove);
@@ -80,6 +84,27 @@ export default function CapturesTab({ onPreview, onExportXmp }: Props) {
 
   // Only show captures from the currently open video.
   const captures = filename ? allCaptures.filter((c) => c.videoPath === filename) : [];
+
+  const handleContactSheet = async () => {
+    setSheetBusy(true);
+    try {
+      const path = await exportContactSheet(captures);
+      if (path) onSaved(path);
+    } catch (e) {
+      showFailure('컨택트 시트를 저장하지 못했어요', e, handleContactSheet);
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleCopy = async (path: string) => {
+    try {
+      await window.offcut.capture.copyFile(path);
+      onCopied();
+    } catch (e) {
+      showFailure('캡처를 복사하지 못했어요', e, () => handleCopy(path));
+    }
+  };
 
   if (captures.length === 0) {
     return (
@@ -122,9 +147,10 @@ export default function CapturesTab({ onPreview, onExportXmp }: Props) {
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  window.offcut.capture.copyFile(c.path);
+                  void handleCopy(c.path);
                 }}
-                className="opacity-0 group-hover:opacity-100 w-5 h-5 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                aria-label={`${formatTime(c.time)} 캡처 클립보드 복사`}
                 title="클립보드 복사"
               >
                 📋
@@ -134,7 +160,8 @@ export default function CapturesTab({ onPreview, onExportXmp }: Props) {
                   e.stopPropagation();
                   remove(c.id);
                 }}
-                className="opacity-0 group-hover:opacity-100 w-5 h-5 bg-black/80 rounded text-white/70 hover:text-white"
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white"
+                aria-label={`${formatTime(c.time)} 캡처 목록에서 제거`}
                 title="목록에서 제거"
               >
                 ✕
@@ -152,19 +179,12 @@ export default function CapturesTab({ onPreview, onExportXmp }: Props) {
         <button
           onClick={onExportXmp}
           className="w-full px-2 py-1.5 rounded bg-accent/15 hover:bg-accent/25 text-accent font-semibold"
-          title="Premiere / After Effects 가 자동 인식하는 XMP 마커 파일을 영상 옆에 저장"
+          title="원본 영상과 같은 폴더에 .xmp 마커 파일을 만듭니다 (저장 전에 확인창이 뜹니다)"
         >
           📋 Premiere 마커로 내보내기 (XMP)
         </button>
         <button
-          onClick={async () => {
-            setSheetBusy(true);
-            try {
-              await exportContactSheet(captures);
-            } finally {
-              setSheetBusy(false);
-            }
-          }}
+          onClick={handleContactSheet}
           disabled={sheetBusy}
           className="w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-white/70 disabled:opacity-40"
           title="모든 캡처를 한 장의 격자 이미지로 저장"
@@ -194,7 +214,15 @@ export default function CapturesTab({ onPreview, onExportXmp }: Props) {
             폴더 열기
           </button>
           <button
-            onClick={() => filename && clearVideo(filename)}
+            onClick={async () => {
+              if (!filename) return;
+              const ok = await askConfirm({
+                title: `이 영상의 캡처 ${captures.length}개를 목록에서 지울까요?`,
+                body: '목록만 비워지고 저장된 이미지 파일은 캡처 폴더에 남아요.',
+                confirmLabel: '목록 지우기',
+              });
+              if (ok) clearVideo(filename);
+            }}
             className="text-white/40 hover:text-white"
           >
             전체 지우기

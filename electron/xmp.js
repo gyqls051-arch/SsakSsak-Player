@@ -57,4 +57,36 @@ ${markerXml}
 `;
 }
 
-module.exports = { buildXmpMarkers };
+/**
+ * 원본 영상 옆에 만들 마커 파일을 사용자에게 알리고 저장 방법을 정한다.
+ * 취소하면 null. Premiere 는 '영상이름.xmp' 만 자동으로 읽으므로, 이미 있으면
+ * 덮어쓸지 다른 이름으로 저장할지 고르게 한다.
+ */
+async function chooseXmpTarget({ videoPath, exists, uniquePath, ask }) {
+  const preferred = videoPath.replace(/\.[^.]+$/, '.xmp');
+  if (!exists(preferred)) {
+    const choice = await ask({
+      message: '원본 영상 옆에 마커 파일을 만들까요?',
+      detail: `새로 만들 파일:\n${preferred}\n\n원본 영상은 바뀌지 않습니다. Premiere / After Effects 에서 이 영상을 불러오면 마커가 함께 표시됩니다.`,
+      buttons: ['저장하기', '취소'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    return choice === 0 ? { path: preferred, overwrite: false } : null;
+  }
+
+  const alternative = uniquePath(videoPath.replace(/\.[^.]+$/, '.ssakssak.xmp'));
+  const choice = await ask({
+    type: 'warning',
+    message: '같은 이름의 마커 파일이 이미 있습니다',
+    detail: `기존 파일:\n${preferred}\n\n덮어쓰면 다른 프로그램이 저장한 정보까지 사라지고 되돌릴 수 없습니다.\n\n다른 이름으로 저장하면 기존 파일은 그대로 두지만, Premiere 가 자동으로 읽지는 않습니다.\n${alternative}`,
+    buttons: ['다른 이름으로 저장', '덮어쓰기', '취소'],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  if (choice === 0) return { path: alternative, overwrite: false };
+  if (choice === 1) return { path: preferred, overwrite: true };
+  return null;
+}
+
+module.exports = { buildXmpMarkers, chooseXmpTarget };

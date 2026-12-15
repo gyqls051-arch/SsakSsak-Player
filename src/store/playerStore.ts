@@ -7,6 +7,8 @@ export interface Chapter {
 
 interface PlayerState extends MpvStatus {
   ffprobe: FfprobeInfo | null;
+  /** 정보 읽기에 실패하면 true (정보 탭이 무한 로딩에 머물지 않게). */
+  ffprobeFailed: boolean;
   /** 현재 파일의 챕터 목록 (없으면 빈 배열). */
   chapters: Chapter[];
 
@@ -16,7 +18,7 @@ interface PlayerState extends MpvStatus {
   loopAB: boolean;
 
   setStatus: (status: MpvStatus) => void;
-  setFfprobe: (info: FfprobeInfo | null) => void;
+  setFfprobe: (info: FfprobeInfo | null, failed?: boolean) => void;
   setChapters: (c: Chapter[]) => void;
 
   setInPoint: (t: number | null) => void;
@@ -38,6 +40,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   loading: false,
   error: null,
   ffprobe: null,
+  ffprobeFailed: false,
   chapters: [],
   inPoint: null,
   outPoint: null,
@@ -47,7 +50,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       if (status.loadId < state.loadId) return {};
       return status;
     }),
-  setFfprobe: (info) => set({ ffprobe: info }),
+  setFfprobe: (info, failed = false) => set({ ffprobe: info, ffprobeFailed: failed }),
   setChapters: (c) => set({ chapters: c }),
   setInPoint: (t) => set({ inPoint: t }),
   setOutPoint: (t) => set({ outPoint: t }),

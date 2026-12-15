@@ -1,4 +1,4 @@
-const { app, ipcMain, dialog, shell, protocol, Menu, clipboard, nativeImage } = require('electron');
+const { app, ipcMain, dialog, shell, protocol, Menu, clipboard, nativeImage, net } = require('electron');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -7,7 +7,9 @@ const os = require('node:os');
 const state = require('./state.js');
 const { runFfprobe } = require('./ffprobe.js');
 const { TranscodeJob, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
-const { buildXmpMarkers } = require('./xmp.js');
+const { buildXmpMarkers, chooseXmpTarget } = require('./xmp.js');
+const { RELEASES_URL, createExternalOpener } = require('./external-url.js');
+const { checkLatestRelease } = require('./update-check.js');
 const {
   resolveBinary,
   getCaptureDir,
@@ -66,6 +68,39 @@ function validateOutputPath(output, allowedExts = ALLOWED_OUTPUT_EXTS) {
     throw new Error('사용자가 승인하지 않은 출력 경로입니다');
   }
   return resolved;
+}
+
+// 네이티브 확인창. mpv 영상 창보다 위에 뜨고, 누른 버튼 번호를 돌려준다.
+async function askUser(options) {
+  if (!state.mainWindow || state.mainWindow.isDestroyed()) return options.cancelId;
+  const { response } = await dialog.showMessageBox(state.mainWindow, {
+    type: 'question',
+    title: '싹싹김치 플레이어',
+    noLink: true,
+    ...options,
+  });
+  return response;
+}
+
+// 렌더러가 직접 적어 보낸 출력 경로는 저장 창을 거치지 않았으므로, 새 위치이거나
+// 기존 파일을 덮어쓸 때 사용자에게 확인받은 뒤에만 승인 목록에 넣는다.
+async function confirmOutputPath(output) {
+  const resolved = canonicalOutputPath(output);
+  const key = pathKey(resolved);
+  const exists = fs.existsSync(resolved);
+  const approved = state.approvedOutputPaths.has(key) || isPathUnderApprovedDir(key);
+  if (approved && !exists) return true;
+  const choice = await askUser({
+    type: exists ? 'warning' : 'question',
+    message: exists ? '같은 이름의 파일이 이미 있습니다' : '이 위치에 저장할까요?',
+    detail: exists ? `${resolved}\n\n덮어쓰면 기존 파일은 되돌릴 수 없습니다.` : resolved,
+    buttons: [exists ? '덮어쓰기' : '저장하기', '취소'],
+    defaultId: exists ? 1 : 0,
+    cancelId: 1,
+  });
+  if (choice !== 0) return false;
+  state.approvedOutputPaths.add(key);
+  return true;
 }
 
 function assertTrustedIpcEvent(event) {
@@ -135,6 +170,7 @@ function createCoalescingRunner(label) {
 
 async function runFfmpegAtomic(ffmpegBin, argsForOutput, finalPath, label) {
   const tempPath = createTempPath(finalPath);
+  state.activeExports += 1;
   try {
     await new Promise((resolve, reject) => {
       const proc = spawnTracked(
@@ -173,6 +209,8 @@ async function runFfmpegAtomic(ffmpegBin, argsForOutput, finalPath, label) {
   } catch (error) {
     await fs.promises.unlink(tempPath).catch(() => {});
     throw error;
+  } finally {
+    state.activeExports -= 1;
   }
 }
 const {
@@ -605,16 +643,23 @@ function registerIpc() {
 
   // ---------- Transcode ----------
   secureHandle('transcode:presets', () => listPresets());
+  let transcodeCancelRequested = false;
   secureHandle('transcode:start', async (_evt, params) => {
+    transcodeCancelRequested = false;
     if (state.currentJob) throw new Error('이미 진행 중인 트랜스코딩이 있습니다');
     const ffmpegBin = resolveBinary('ffmpeg.exe');
     if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
     if (!params.input || !params.output || !params.presetKey) throw new Error('필수 파라미터 누락');
     const safeInput = validateMediaInput(params.input);
+    if (pathKey(canonicalExistingPath(safeInput)) === pathKey(canonicalOutputPath(params.output))) {
+      throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
+    }
+    if (!(await confirmOutputPath(params.output))) return { cancelled: true };
     const safeOutput = validateOutputPath(params.output);
-    if (pathKey(safeInput) === pathKey(safeOutput)) throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
 
     const encoders = await detectEncoders(ffmpegBin);
+    if (transcodeCancelRequested) return { cancelled: true };
+    if (state.currentJob) throw new Error('이미 진행 중인 트랜스코딩이 있습니다');
 
     const jobId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     state.currentJob = new TranscodeJob({
@@ -632,14 +677,19 @@ function registerIpc() {
       },
     });
 
+    const job = state.currentJob;
     try {
-      const output = await state.currentJob.run();
+      const output = await job.run();
       return { jobId, output };
+    } catch (error) {
+      if (job.cancelled) return { cancelled: true };
+      throw error;
     } finally {
       state.currentJob = null;
     }
   });
   secureHandle('transcode:cancel', () => {
+    transcodeCancelRequested = true;
     if (state.currentJob) state.currentJob.cancel();
     return true;
   });
@@ -651,14 +701,12 @@ function registerIpc() {
     }
     if (params.captures.length === 0) throw new Error('내보낼 캡처가 없습니다');
     const videoPath = validateMediaInput(params.videoPath);
-    const preferred = videoPath.replace(/\.[^.]+$/, '.xmp');
-    const xmpPath = fs.existsSync(preferred)
-      ? uniquePath(videoPath.replace(/\.[^.]+$/, '.ssakssak.xmp'))
-      : preferred;
     const content = buildXmpMarkers(params.captures, params.fps || 30);
-    await writeFileAtomic(xmpPath, content, { encoding: 'utf8' }, { overwrite: false });
-    recordGeneratedPath(xmpPath);
-    return xmpPath;
+    const target = await chooseXmpTarget({ videoPath, exists: fs.existsSync, uniquePath, ask: askUser });
+    if (!target) return null;
+    await writeFileAtomic(target.path, content, { encoding: 'utf8' }, { overwrite: target.overwrite });
+    recordGeneratedPath(target.path);
+    return target.path;
   });
 
   // ---------- Notes export (text formats) ----------
@@ -819,12 +867,28 @@ function registerIpc() {
     }
     return shell.openPath(canonical);
   });
-  secureHandle('shell:openExternal', async (_evt, value) => {
-    let url;
-    try { url = new URL(value); } catch { throw new Error('잘못된 URL입니다'); }
-    if (url.protocol !== 'https:') throw new Error('HTTPS URL만 열 수 있습니다');
-    await shell.openExternal(url.toString());
+  const openExternalUrl = createExternalOpener({
+    openExternal: (href) => shell.openExternal(href),
+    confirm: async (url) => (await askUser({
+      message: `${url.hostname} 사이트를 기본 브라우저에서 열까요?`,
+      detail: url.href,
+      buttons: ['사이트 열기', '취소'],
+      defaultId: 1,
+      cancelId: 1,
+    })) === 0,
   });
+  secureHandle('shell:openExternal', (_evt, value) => openExternalUrl(value));
+
+  // ---------- Updates (수동 확인) ----------
+  secureHandle('updates:info', () => ({
+    version: app.getVersion(),
+    autoUpdate: state.autoUpdateEnabled,
+  }));
+  secureHandle('updates:check', () => checkLatestRelease({
+    currentVersion: app.getVersion(),
+    fetchImpl: (url, init) => net.fetch(url, init),
+  }));
+  secureHandle('updates:openReleases', () => openExternalUrl(RELEASES_URL));
 
   // ---------- App lifecycle ----------
   secureHandle('app:confirmQuit', () => {
@@ -834,6 +898,14 @@ function registerIpc() {
     }
     state.exitConfirmed = true;
     if (state.mainWindow && !state.mainWindow.isDestroyed()) state.mainWindow.close();
+  });
+  // 종료 팝업이 실제로 떴다는 신호. 10초 안전 타이머는 화면이 응답하지 않을 때만
+  // 필요하므로 끈다 (사용자가 고르는 중에 앱이 닫히지 않게).
+  secureHandle('app:quitPromptShown', () => {
+    if (state.quitPromptTimer) {
+      clearTimeout(state.quitPromptTimer);
+      state.quitPromptTimer = null;
+    }
   });
   secureHandle('app:cancelQuit', () => {
     if (state.quitPromptTimer) {

@@ -2,7 +2,7 @@
 
 > 영상 편집자를 위한 가벼운 데스크톱 플레이어 · 프리뷰 도구 (Windows)
 >
-> **v0.1.0 — Beta.** 프로덕션 사용은 본인 책임입니다.
+> **v0.3.0 — Beta.** 프로덕션 사용은 본인 책임입니다.
 
 mpv 재생 엔진 + ffmpeg 유틸리티를 Electron + React로 감싼, 편집 워크플로우에 특화된 플레이어입니다.
 프레임 단위 탐색, 구간 캡처, 무손실 잘라내기, Premiere/AE용 마커 내보내기 등을 지원합니다.
@@ -23,7 +23,7 @@ mpv 재생 엔진 + ffmpeg 유틸리티를 Electron + React로 감싼, 편집 �
 - **무손실 구간 추출** — In/Out 구간을 재인코딩 없이(`-c copy`) 잘라내기
 - **GIF/WebP 내보내기** — In/Out 구간을 짧은 애니메이션으로 (최대 30초)
 - **용량 줄이기(트랜스코드)** — 유튜브 1080p / 웹 720p / 카카오톡 300MB / 디스코드 8·25MB / 비트레이트 절반 / 오디오만(MP3) 프리셋, 실시간 진행률·취소
-- **마커 내보내기** — 캡처 지점을 Premiere/After Effects가 인식하는 `.xmp`로 내보내기
+- **마커 내보내기** — 캡처 지점을 Premiere/After Effects가 인식하는 `.xmp`로 내보내기 (원본 영상과 같은 폴더에 저장, 저장 · 덮어쓰기 전 확인)
 - **프리뷰** — 시크바 호버 썸네일, 오디오 파형 오버레이
 - **화면** — 90° 회전, 비율 강제(16:9/4:3), 줌, 항상 위(📌 · `Ctrl+T`)
 - **편의** — 드래그앤드롭, 최근 파일, 자동 숨김 UI, 미디어 정보(ffprobe), 강조색 변경, 시크릿 모드
@@ -59,14 +59,24 @@ wmv, flv, ts/mts/m2ts, mpg/mpeg 등 + H.264 / H.265(HEVC) / AV1 / VP9 / ProRes /
 
 ```bash
 npm install
-npm run setup:bin      # mpv.exe + ffmpeg.exe + ffprobe.exe 를 resources/bin/ 에 내려받음
+npm run setup:bin      # 고정 버전의 mpv · ffmpeg 를 내려받아 SHA-256 검증 후 resources/bin/ 에 배치
 npm run dev            # Vite + Electron 개발 모드
+npm run lint && npm test
 npm run build          # 프로덕션 번들 (tsc + vite)
-npm run electron:build # 인스톨러(NSIS) 빌드 → release/
+npm run electron:build # 바이너리 검증 + 인스톨러(NSIS) 빌드 → release/ (게시하지 않음)
 ```
 
 `resources/bin/`의 mpv(GPL)·ffmpeg/ffprobe(LGPL 빌드) 바이너리는 저장소에 커밋되지 않습니다.
-`npm run setup:bin`이 공식 빌드(BtbN LGPL)를 내려받습니다.
+`npm run setup:bin`이 `scripts/binaries.lock.json`에 고정된 파일만 내려받고, 해시가 다르면 중단합니다.
+
+### 릴리스
+
+`package.json` 버전과 같은 `vX.Y.Z` 태그를 올리면 GitHub Actions 가 린트 · 테스트 · 빌드 · 해시 검증을 거쳐
+**초안** 릴리스를 만듭니다. 설치 파일을 확인한 뒤 GitHub 에서 직접 게시합니다.
+
+- `SsakSsak-Player-Setup.exe` — 공식 홈페이지 다운로드 링크가 쓰는 고정 이름
+- `SsakSsak-Player-Setup-X.Y.Z.exe` — 같은 파일의 버전 포함 사본
+- `SHA256SUMS.txt` — 모든 자산의 SHA-256
 
 ---
 
@@ -75,19 +85,21 @@ npm run electron:build # 인스톨러(NSIS) 빌드 → release/
 이 프로젝트는 **이중 라이선스 구조**입니다.
 
 - **싹싹김치 플레이어 소스 코드 → [싹싹김치 프리웨어 라이선스](LICENSE)** (무료 사용 가능, 유료 재판매·변조 배포·사칭 금지)
-- **배포 인스톨러 → mpv(GPLv2+) · FFmpeg(LGPLv3 빌드) 바이너리를 번들**
+- **배포 인스톨러 → mpv(GPLv3+ 조건의 빌드) · FFmpeg(LGPLv3 빌드) 바이너리를 번들**
 
 mpv·ffmpeg는 앱에 링크되지 않고 **별도 프로세스(IPC / child process)로 호출**되므로(단순 집합, mere
 aggregation), 본 앱 코드의 소스 공개 의무는 발생하지 않습니다. 다만 번들된 GPL/LGPL 바이너리에 대해서는
 라이선스 전문 동봉 + 대응 소스 제공 의무가 있으며, 그 이행 방법(정확한 버전·소스 커밋 링크·written offer)은
 **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** 에 정리되어 있습니다.
 
-결론: **상업적 무료(또는 유료) 배포가 가능하며, 본 앱 코드는 비공개로 둘 수 있습니다.**
+본 앱은 무료로 배포되며, 유료 판매 · 재배포는 [LICENSE](LICENSE) 제3조에 따라 허용되지 않습니다.
 
 ## 알려진 제약 (v0.x)
 
 - 코드 서명 미적용 → Windows SmartScreen 경고가 표시될 수 있음
-- 자동 업데이트 미통합
+- 자동 업데이트(electron-updater)는 **서명된 설치본에서만** 동작합니다. 현재 배포본은 서명 전이라 꺼져 있으며,
+  앱의 **버전 · 업데이트 확인**(시작 화면 또는 `F1` 도움말)에서 새 버전을 확인하고
+  [공식 릴리스 페이지](https://github.com/gyqls051-arch/SsakSsak-Player/releases)에서 직접 설치합니다
 - 일부 키바인딩이 mpv 기본값과 중복될 수 있음
 
 문제 제보: [Issues](https://github.com/gyqls051-arch/SsakSsak-Player/issues)

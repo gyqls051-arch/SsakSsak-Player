@@ -45,6 +45,10 @@ module.exports = {
   quitPromptTimer: null,
   /** Delayed startup warm-up owned by lifecycle cleanup. */
   warmupTimer: null,
+  /** 종료하면 중단되는 내보내기(잘라내기 · 재인코딩 · GIF) 개수. */
+  activeExports: 0,
+  /** 서명된 설치본에서 자동 업데이트가 실제로 켜졌는지. */
+  autoUpdateEnabled: false,
   /** App-level shutdown state shared by windows and lifecycle hooks. */
   isQuitting: false,
   cleanupPromise: null,

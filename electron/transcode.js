@@ -41,7 +41,7 @@ function _probeEncode(ffmpegBin, enc) {
     const args = ['-hide_banner', '-f', 'lavfi', '-i', 'testsrc=duration=0.1:size=128x128:rate=1',
       '-c:v', enc, '-f', 'null', '-'];
     const proc = spawn(ffmpegBin, args, { windowsHide: true });
-    const done = (ok) => { try { proc.kill(); } catch {} resolve(ok); };
+    const done = (ok) => { try { proc.kill(); } catch { /* already exited */ } resolve(ok); };
     const timer = setTimeout(() => done(false), 8000);
     proc.on('error', () => { clearTimeout(timer); done(false); });
     proc.on('close', (code) => { clearTimeout(timer); done(code === 0); });

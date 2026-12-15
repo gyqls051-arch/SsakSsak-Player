@@ -13,6 +13,9 @@ import HelpModal from './components/HelpModal';
 import CapturePreviewModal from './components/CapturePreviewModal';
 import StartScreen from './components/StartScreen';
 import ExitAdModal from './components/ExitAdModal';
+import UpdateModal from './components/UpdateModal';
+import DialogHost from './components/DialogHost';
+import { showFailure, useDialogStore } from './store/dialogStore';
 import { useKeyBindings } from './hooks/useKeyBindings';
 import { useRecentFiles } from './hooks/useRecentFiles';
 import { useAutoHideUI } from './hooks/useAutoHideUI';
@@ -64,7 +67,7 @@ function buildNotesContent(format: NoteExportFormat, notes: Note[]): string {
 }
 
 type Notice = {
-  kind: 'error' | 'info' | 'success';
+  kind: 'info' | 'success';
   text: string;
   action?: { label: string; onClick: () => void };
 };
@@ -94,15 +97,14 @@ export default function App() {
   const [transcodeOpen, setTranscodeOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewCapture, setPreviewCapture] = useState<Capture | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [exitAdOpen, setExitAdOpen] = useState(false);
+  const [exitWorking, setExitWorking] = useState(false);
+  const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failure !== null);
   const [busy, setBusy] = useState<string | null>(null);
   const [capturePulse, setCapturePulse] = useState(0);
   const [copyPulse, setCopyPulse] = useState(0);
   const [pinned, setPinned] = useState(false);
-
-  const setError = useCallback((text: string | null) => {
-    setNotice(text ? { kind: 'error', text } : null);
-  }, []);
 
   // Transient notice that auto-dismisses (used for capture/copy confirmations).
   const noticeTimer = useRef<number | null>(null);
@@ -112,18 +114,36 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(null), ms);
   }, []);
 
+  // 완료 안내: 저장된 파일이 있는 폴더를 바로 열 수 있게 한다.
+  const showSaved = useCallback((path: string, extra = '') => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice({
+      kind: 'success',
+      text: `저장했어요: ${path.split(/[\\/]/).pop()}${extra}`,
+      action: {
+        label: '폴더 열기',
+        onClick: () => {
+          window.offcut.capture
+            .reveal(path)
+            .catch((e) => showFailure('폴더를 열지 못했어요', e));
+        },
+      },
+    });
+  }, []);
+
   // ---- mpv status subscription ----
   useEffect(() => window.offcut.mpv.onStatus(setStatus), [setStatus]);
 
   // ---- Exit popup (self-promo) before the window closes ----
   useEffect(
     () =>
-      window.offcut.app.onExitAd(() => {
+      window.offcut.app.onExitAd((info) => {
         // 종료 직전 이어보기 위치를 한 번 더 저장 (5초 주기 저장의 공백 보완).
         const s = usePlayerStore.getState();
         if (s.filename && !useSettingsStore.getState().secret) {
           savePosition(s.filename, s.position, s.duration);
         }
+        setExitWorking(!!info?.working);
         setExitAdOpen(true);
       }),
     [],
@@ -159,10 +179,34 @@ export default function App() {
   const isFullscreen = useFullscreenSync();
   const uiVisible = useAutoHideUI(filename, paused);
   useABLoopSync(filename, loopAB, inPoint, outPoint);
-  useFfprobeOnFile(filename, setError);
+  useFfprobeOnFile(filename);
 
-  const overlayOpen = transcodeOpen || helpOpen || previewCapture !== null || exitAdOpen;
+  const overlayOpen =
+    transcodeOpen ||
+    helpOpen ||
+    updateOpen ||
+    previewCapture !== null ||
+    exitAdOpen ||
+    dialogOpen;
   const videoAreaRef = useVideoEmbed(filename, overlayOpen, `${panelOpen}-${isFullscreen}`);
+
+  // 재생 엔진이 도중에 꺼지면 시작 화면으로 돌아가므로 이유를 알려 준다.
+  // (파일 열기 실패는 performOpen 이 다시 시도 버튼과 함께 안내한다.)
+  const engineError = usePlayerStore((s) => s.error);
+  const lastFileRef = useRef<string | null>(null);
+  if (filename) lastFileRef.current = filename;
+
+  // 큰 파일 · 느린 드라이브에서 여는 동안 아무 반응이 없어 보이지 않게 한다.
+  const loading = usePlayerStore((s) => s.loading);
+  const [slowLoading, setSlowLoading] = useState(false);
+  useEffect(() => {
+    if (!loading) {
+      setSlowLoading(false);
+      return;
+    }
+    const id = window.setTimeout(() => setSlowLoading(true), 300);
+    return () => window.clearTimeout(id);
+  }, [loading]);
 
   const openRequestRef = useRef(0);
 
@@ -174,16 +218,18 @@ export default function App() {
       existingRequestId?: number,
     ) => {
       const requestId = existingRequestId ?? ++openRequestRef.current;
+      let target: string | null = path ?? null;
       try {
         if (requestId !== openRequestRef.current) return;
         if (noticeTimer.current) {
           clearTimeout(noticeTimer.current);
           noticeTimer.current = null;
         }
-        setError(null);
+        setNotice(null);
 
-        const target = path ?? (await window.offcut.openVideoDialog());
+        target ??= await window.offcut.openVideoDialog();
         if (!target || requestId !== openRequestRef.current) return;
+        const opened = target;
         if (!preservePlaylist) usePlaylistStore.getState().clear();
 
         const result = await window.offcut.mpv.open(target);
@@ -212,12 +258,12 @@ export default function App() {
                 onClick: () => {
                   if (
                     requestId !== openRequestRef.current ||
-                    usePlayerStore.getState().filename !== target
+                    usePlayerStore.getState().filename !== opened
                   ) {
                     return;
                   }
                   window.offcut.mpv.command('seek', 0, 'absolute');
-                  removePosition(target);
+                  removePosition(opened);
                   setNotice(null);
                 },
               },
@@ -227,12 +273,26 @@ export default function App() {
         }
       } catch (e) {
         if (requestId === openRequestRef.current) {
-          setError(e instanceof Error ? e.message : String(e));
+          const failed = target;
+          showFailure(
+            '영상을 열지 못했어요',
+            e,
+            failed ? () => void performOpenRef.current(failed, preservePlaylist) : undefined,
+          );
         }
       }
     },
-    [addRecent, setError, showTransient],
+    [addRecent, showTransient],
   );
+
+  const performOpenRef = useRef(performOpen);
+  performOpenRef.current = performOpen;
+
+  useEffect(() => {
+    const last = lastFileRef.current;
+    if (!engineError?.startsWith('mpv가') || !last) return;
+    showFailure('재생이 멈췄어요', engineError, () => void performOpenRef.current(last, true));
+  }, [engineError]);
 
   // 대화상자/최근 항목/드롭/OS 파일은 기존 폴더 재생목록과 독립적이다.
   const openStandaloneFile = useCallback(
@@ -252,7 +312,7 @@ export default function App() {
         clearTimeout(noticeTimer.current);
         noticeTimer.current = null;
       }
-      setError(null);
+      setNotice(null);
       const r = await window.offcut.openFolder();
       if (!r || requestId !== openRequestRef.current) return;
       if (r.files.length === 0) {
@@ -262,13 +322,15 @@ export default function App() {
       usePlaylistStore.getState().setPlaylist(r.folder, r.files);
       await performOpen(r.files[0], true, requestId);
     } catch (e) {
-      if (requestId === openRequestRef.current) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
+      if (requestId === openRequestRef.current) showFailure('폴더를 열지 못했어요', e);
     }
-  }, [performOpen, setError]);
+  }, [performOpen]);
 
-  const dragOver = useDragDrop(openStandaloneFile, setError);
+  const handleDropError = useCallback(
+    (message: string) => showFailure('끌어다 놓은 파일을 열 수 없어요', message),
+    [],
+  );
+  const dragOver = useDragDrop(openStandaloneFile, handleDropError);
 
   const handleCapture = useCallback(async () => {
     try {
@@ -278,9 +340,9 @@ export default function App() {
       setCapturePulse((n) => n + 1);
       showTransient({ kind: 'success', text: '📷 캡처됨' });
     } catch (e) {
-      setError(`캡처 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('화면을 캡처하지 못했어요', e);
     }
-  }, [addCapture, setError, showTransient]);
+  }, [addCapture, showTransient]);
 
   const handleCopyFrame = useCallback(async () => {
     try {
@@ -288,9 +350,9 @@ export default function App() {
       setCopyPulse((n) => n + 1);
       showTransient({ kind: 'success', text: '📋 클립보드에 복사됨' });
     } catch (e) {
-      setError(`복사 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('화면을 복사하지 못했어요', e);
     }
-  }, [setError, showTransient]);
+  }, [showTransient]);
 
   // 항상 위 (📌) 토글 — 세션 한정, 재시작 시 초기화.
   const handleTogglePin = useCallback(async () => {
@@ -315,10 +377,10 @@ export default function App() {
           text: `${name} 싱크 ${next > 0 ? '+' : ''}${next.toFixed(1)}s${delta === null ? ' (리셋)' : ''}`,
         });
       } catch (e) {
-        setError(`싱크 조절 실패: ${e instanceof Error ? e.message : String(e)}`);
+        showFailure('싱크를 조절하지 못했어요', e);
       }
     },
-    [showTransient, setError],
+    [showTransient],
   );
 
   // 영상 위 휠 = 볼륨 ±5. mpv 자식 창이 클릭스루라 휠이 이 div에 그대로 온다.
@@ -377,13 +439,13 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      setNotice({ kind: 'success', text: `✂️ 저장됨: ${r.path}` });
+      showSaved(r.path);
     } catch (e) {
-      setError(`클립 추출 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('구간을 잘라내지 못했어요', e);
     } finally {
       setBusy(null);
     }
-  }, [setError]);
+  }, [showSaved]);
 
   const handleExportClip = useCallback(async () => {
     const s = usePlayerStore.getState();
@@ -409,13 +471,13 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      setNotice({ kind: 'success', text: `🎬 저장됨: ${r.path}` });
+      showSaved(r.path);
     } catch (e) {
-      setError(`구간 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('구간을 내보내지 못했어요', e);
     } finally {
       setBusy(null);
     }
-  }, [setError]);
+  }, [showSaved]);
 
   const handleExportGif = useCallback(async () => {
     const s = usePlayerStore.getState();
@@ -448,13 +510,13 @@ export default function App() {
         start: s.inPoint,
         end: s.outPoint,
       });
-      setNotice({ kind: 'success', text: `🎞 저장됨: ${r.path}` });
+      showSaved(r.path);
     } catch (e) {
-      setError(`GIF 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('GIF/WebP로 내보내지 못했어요', e);
     } finally {
       setBusy(null);
     }
-  }, [setError]);
+  }, [showSaved]);
 
   const handleExportXmp = useCallback(async () => {
     const s = usePlayerStore.getState();
@@ -473,15 +535,11 @@ export default function App() {
         captures: captures.map((c, i) => ({ time: c.time, name: `Capture ${i + 1}` })),
         fps,
       });
-      const xmpName = xmpPath.split(/[\\/]/).pop();
-      setNotice({
-        kind: 'success',
-        text: `📋 XMP 저장: ${xmpName}\nPremiere/AE 에서 영상 import 시 자동 인식됩니다.`,
-      });
+      if (xmpPath) showSaved(xmpPath, '\n원본 영상과 같은 폴더에 있어요.');
     } catch (e) {
-      setError(`XMP 저장 실패: ${e instanceof Error ? e.message : String(e)}`);
+      showFailure('마커 파일을 저장하지 못했어요', e);
     }
-  }, [setError]);
+  }, [showSaved]);
 
   const handleAddNote = useCallback(() => {
     const s = usePlayerStore.getState();
@@ -511,10 +569,7 @@ export default function App() {
             captures: notes.map((n) => ({ time: n.time, name: n.text || '메모' })),
             fps,
           });
-          setNotice({
-            kind: 'success',
-            text: `🎬 XMP 저장: ${xmpPath.split(/[\\/]/).pop()}\nPremiere/AE import 시 마커로 인식됩니다.`,
-          });
+          if (xmpPath) showSaved(xmpPath, '\n원본 영상과 같은 폴더에 있어요.');
           return;
         }
         const baseName = s.filename.replace(/\.[^.]+$/, '').split(/[\\/]/).pop() ?? 'notes';
@@ -524,13 +579,13 @@ export default function App() {
           filters: [{ name: format.toUpperCase(), extensions: [format] }],
         });
         if (!out) return;
-        await window.offcut.notes.exportText(buildNotesContent(format, notes), out);
-        setNotice({ kind: 'success', text: `📝 저장됨: ${out.split(/[\\/]/).pop()}` });
+        const r = await window.offcut.notes.exportText(buildNotesContent(format, notes), out);
+        showSaved(r.path);
       } catch (e) {
-        setError(`메모 내보내기 실패: ${e instanceof Error ? e.message : String(e)}`);
+        showFailure('메모를 내보내지 못했어요', e);
       }
     },
-    [setError],
+    [showSaved],
   );
 
   // ---- 재생 모드: loop-file 동기화 + EOF 자동 진행 ----
@@ -856,7 +911,11 @@ export default function App() {
       <div className="flex-1 flex min-h-0">
         <main className="flex-1 min-w-0 relative bg-black">
           {!filename ? (
-            <StartScreen onOpenDialog={() => openStandaloneFile()} onOpenFile={openStandaloneFile} />
+            <StartScreen
+              onOpenDialog={() => openStandaloneFile()}
+              onOpenFile={openStandaloneFile}
+              onOpenUpdates={() => setUpdateOpen(true)}
+            />
           ) : (
             <div
               ref={videoAreaRef}
@@ -872,6 +931,8 @@ export default function App() {
           <SidePanel
             onPreviewCapture={setPreviewCapture}
             onExportXmp={handleExportXmp}
+            onCopied={() => showTransient({ kind: 'success', text: '클립보드에 복사했어요' })}
+            onSaved={showSaved}
             onOpenFile={openPlaylistFile}
             onOpenFolder={openFolder}
             onAddNote={handleAddNote}
@@ -907,49 +968,69 @@ export default function App() {
         </div>
       )}
 
+      {/* 알림은 상단 바 자리에 둔다. 영상 영역 위에 두면 mpv 자식 창에 가려 보이지 않는다. */}
+      <div className="absolute top-1.5 left-2 z-50 flex items-center gap-2 max-w-[calc(100%-1rem)]">
       {notice && (
         <div
-          className={`absolute bottom-20 left-1/2 -translate-x-1/2 px-4 py-2 rounded text-sm shadow-lg z-50 max-w-2xl whitespace-pre-line ${
-            notice.kind === 'error'
-              ? 'bg-red-900/90 border border-red-500/50 text-white'
-              : notice.kind === 'success'
-              ? 'bg-emerald-900/90 border border-emerald-500/50 text-white'
-              : 'bg-bg-elevated/95 border border-white/15 text-white'
+          role="status"
+          className={`flex items-center min-w-0 px-3 py-1.5 rounded text-sm shadow-lg ${
+            notice.kind === 'success'
+              ? 'bg-emerald-900 border border-emerald-500/50 text-white'
+              : 'bg-bg-elevated border border-white/15 text-white'
           }`}
         >
-          {notice.text}
+          <span className="truncate" title={notice.text}>
+            {notice.text}
+          </span>
           {notice.action && (
             <button
               onClick={notice.action.onClick}
-              className="ml-3 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-xs align-middle"
+              className="shrink-0 ml-3 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-xs"
             >
               {notice.action.label}
             </button>
           )}
           <button
             onClick={() => setNotice(null)}
-            className="ml-3 text-white/60 hover:text-white align-top"
+            aria-label="알림 닫기"
+            className="shrink-0 ml-3 text-white/60 hover:text-white"
           >
             ✕
           </button>
         </div>
       )}
 
-      {busy && (
-        <div className="absolute bottom-20 right-4 px-3 py-2 rounded bg-bg-elevated border border-white/10 text-xs shadow-lg z-40 flex items-center gap-2">
-          <div className="animate-spin w-3 h-3 border-2 border-white/20 border-t-accent rounded-full" />
-          <span className="text-white/80">{busy}</span>
+      {(busy || slowLoading) && (
+        <div className="min-w-0 px-3 py-2 rounded bg-bg-elevated border border-white/10 text-xs shadow-lg flex items-center gap-2">
+          <div className="shrink-0 animate-spin w-3 h-3 border-2 border-white/20 border-t-accent rounded-full" />
+          <span className="truncate text-white/80" role="status">
+            {busy ?? '영상 여는 중…'}
+          </span>
         </div>
       )}
+      </div>
 
       <TranscodeModal open={transcodeOpen} onClose={() => setTranscodeOpen(false)} />
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <HelpModal
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        onOpenUpdates={() => {
+          setHelpOpen(false);
+          setUpdateOpen(true);
+        }}
+      />
+      <UpdateModal open={updateOpen} onClose={() => setUpdateOpen(false)} />
       <CapturePreviewModal
         capture={previewCapture}
         onClose={() => setPreviewCapture(null)}
         onRevealInFolder={(p) => window.offcut.capture.reveal(p)}
       />
-      <ExitAdModal open={exitAdOpen} onClose={() => setExitAdOpen(false)} />
+      <DialogHost />
+      <ExitAdModal
+        open={exitAdOpen}
+        working={exitWorking}
+        onClose={() => setExitAdOpen(false)}
+      />
     </div>
   );
 }
