@@ -86,11 +86,17 @@ contextBridge.exposeInMainWorld('offcut', {
     openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   },
+  updates: {
+    info: () => ipcRenderer.invoke('updates:info'),
+    check: () => ipcRenderer.invoke('updates:check'),
+    openReleases: () => ipcRenderer.invoke('updates:openReleases'),
+  },
   app: {
     confirmQuit: () => ipcRenderer.invoke('app:confirmQuit'),
     cancelQuit: () => ipcRenderer.invoke('app:cancelQuit'),
+    quitPromptShown: () => ipcRenderer.invoke('app:quitPromptShown'),
     onExitAd: (handler) => {
-      const listener = () => handler();
+      const listener = (_e, info) => handler(info);
       ipcRenderer.on('app:exit-ad', listener);
       return () => ipcRenderer.removeListener('app:exit-ad', listener);
     },

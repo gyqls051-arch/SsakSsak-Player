@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import type { Capture } from '../store/captureStore';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { captureUrl, formatTimeMs } from '../utils/format';
 
 function basename(p: string): string {
@@ -13,19 +13,17 @@ interface Props {
 }
 
 export default function CapturePreviewModal({ capture, onClose, onRevealInFolder }: Props) {
-  useEffect(() => {
-    if (!capture) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [capture, onClose]);
+  const ref = useModalFocus<HTMLDivElement>(!!capture, onClose);
 
   if (!capture) return null;
 
   return (
     <div
+      ref={ref}
+      role="dialog"
+      aria-modal="true"
+      aria-label="캡처 크게 보기"
+      tabIndex={-1}
       className="fixed inset-0 bg-black/95 flex items-center justify-center z-50 cursor-zoom-out"
       onClick={onClose}
     >
@@ -54,6 +52,7 @@ export default function CapturePreviewModal({ capture, onClose, onRevealInFolder
             onClick={onClose}
             className="bg-black/60 hover:bg-black/80 backdrop-blur w-8 h-8 rounded text-white/90"
             title="닫기 (Esc)"
+            aria-label="닫기"
           >
             ✕
           </button>

@@ -1,6 +1,9 @@
+import { useModalFocus } from '../hooks/useModalFocus';
+
 interface Props {
   open: boolean;
   onClose: () => void;
+  onOpenUpdates: () => void;
 }
 
 const SECTIONS: Array<{ title: string; items: Array<[string, string]> }> = [
@@ -81,7 +84,8 @@ const SECTIONS: Array<{ title: string; items: Array<[string, string]> }> = [
   },
 ];
 
-export default function HelpModal({ open, onClose }: Props) {
+export default function HelpModal({ open, onClose, onOpenUpdates }: Props) {
+  const ref = useModalFocus<HTMLDivElement>(open, onClose);
   if (!open) return null;
   return (
     <div
@@ -89,12 +93,23 @@ export default function HelpModal({ open, onClose }: Props) {
       onClick={onClose}
     >
       <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="help-title"
+        tabIndex={-1}
         className="w-[560px] max-w-[90vw] max-h-[90vh] overflow-hidden flex flex-col bg-bg-surface border border-white/10 rounded-lg shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/5 shrink-0">
-          <h2 className="text-sm font-semibold">단축키</h2>
-          <button onClick={onClose} className="text-white/40 hover:text-white text-lg">
+          <h2 id="help-title" className="text-sm font-semibold">
+            단축키
+          </h2>
+          <button
+            onClick={onClose}
+            aria-label="닫기"
+            className="text-white/60 hover:text-white text-lg"
+          >
             ✕
           </button>
         </div>
@@ -124,8 +139,11 @@ export default function HelpModal({ open, onClose }: Props) {
             </section>
           ))}
         </div>
-        <div className="px-5 py-3 border-t border-white/5 text-[10px] text-white/30 text-center shrink-0">
-          한국어 입력 모드에서도 동작 · 단축키는 키 위치 기준
+        <div className="px-5 py-3 border-t border-white/5 text-[11px] text-white/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <span>한국어 입력 모드에서도 동작 · 단축키는 키 위치 기준</span>
+          <button onClick={onOpenUpdates} className="underline underline-offset-4 hover:text-white">
+            버전 · 업데이트 확인
+          </button>
         </div>
       </div>
     </div>

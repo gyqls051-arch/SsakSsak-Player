@@ -11,7 +11,11 @@ const PROD_CSP =
   "style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob: offcut-cap:; " +
   "font-src 'self' data:; " +
-  "connect-src 'self';";
+  "connect-src 'self'; " +
+  "object-src 'none'; " +
+  "base-uri 'none'; " +
+  "form-action 'none'; " +
+  "frame-src 'none'";
 
 export default defineConfig({
   plugins: [

@@ -126,7 +126,9 @@ declare global {
     };
     transcode: {
       presets: () => Promise<TranscodePreset[]>;
-      start: (params: TranscodeStartParams) => Promise<{ jobId: string; output: string }>;
+      start: (
+        params: TranscodeStartParams,
+      ) => Promise<{ jobId: string; output: string } | { cancelled: true }>;
       cancel: () => Promise<boolean>;
       onProgress: (handler: (data: TranscodeProgress) => void) => () => void;
     };
@@ -150,7 +152,7 @@ declare global {
         videoPath: string;
         captures: Array<{ time: number; name?: string }>;
         fps: number;
-      }) => Promise<string>;
+      }) => Promise<string | null>;
     };
     notes: {
       exportText: (content: string, outPath: string) => Promise<{ path: string }>;
@@ -195,12 +197,18 @@ declare global {
     };
     shell: {
       openPath: (path: string) => Promise<string>;
-      openExternal: (url: string) => Promise<void>;
+      openExternal: (url: string) => Promise<boolean>;
+    };
+    updates: {
+      info: () => Promise<{ version: string; autoUpdate: boolean }>;
+      check: () => Promise<{ latestVersion: string; updateAvailable: boolean }>;
+      openReleases: () => Promise<boolean>;
     };
     app: {
       confirmQuit: () => Promise<void>;
       cancelQuit: () => Promise<void>;
-      onExitAd: (handler: () => void) => () => void;
+      quitPromptShown: () => Promise<void>;
+      onExitAd: (handler: (info: { working: boolean }) => void) => () => void;
       rendererReady: () => Promise<void>;
       onOpenFile: (handler: (path: string) => void) => () => void;
     };

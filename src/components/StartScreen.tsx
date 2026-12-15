@@ -20,9 +20,10 @@ const HINTS: Array<[string, string]> = [
 interface Props {
   onOpenDialog: () => void;
   onOpenFile: (path: string) => void;
+  onOpenUpdates: () => void;
 }
 
-export default function StartScreen({ onOpenDialog, onOpenFile }: Props) {
+export default function StartScreen({ onOpenDialog, onOpenFile, onOpenUpdates }: Props) {
   const { files, remove } = useRecentFiles();
 
   return (
@@ -54,31 +55,35 @@ export default function StartScreen({ onOpenDialog, onOpenFile }: Props) {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {files.map((f) => (
-                  <button
+                  <div
                     key={f}
-                    onClick={() => onOpenFile(f)}
-                    className="group flex items-center gap-3 px-3 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-transparent hover:border-accent/40 transition text-left"
-                    title={f}
+                    className="group relative min-w-0 rounded-md bg-white/5 hover:bg-white/10 border border-transparent hover:border-accent/40 transition"
                   >
-                    <div className="w-10 h-10 shrink-0 rounded bg-black/40 border border-white/5 flex items-center justify-center text-white/40 text-lg">
-                      ▶
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm text-white truncate">{basename(f)}</div>
-                      <div className="text-[11px] text-white/40 truncate">{dirname(f)}</div>
-                    </div>
-                    <span
-                      role="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        remove(f);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 text-white/40 hover:text-white text-xs px-2 py-1 rounded hover:bg-white/10"
-                      title="목록에서 제거"
+                    <button
+                      onClick={() => onOpenFile(f)}
+                      className="w-full flex items-center gap-3 pl-3 pr-12 py-2.5 rounded-md text-left"
+                      title={f}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-10 h-10 shrink-0 rounded bg-black/40 border border-white/5 flex items-center justify-center text-white/40 text-lg"
+                      >
+                        ▶
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-white truncate">{basename(f)}</span>
+                        <span className="block text-[11px] text-white/50 truncate">{dirname(f)}</span>
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => remove(f)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/60 hover:text-white text-xs rounded hover:bg-white/10"
+                      aria-label={`${basename(f)} 최근 목록에서 제거`}
+                      title="목록에서 제거 (파일은 지우지 않음)"
                     >
                       ✕
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -97,6 +102,14 @@ export default function StartScreen({ onOpenDialog, onOpenFile }: Props) {
                   <span>{label}</span>
                 </span>
               ))}
+            </div>
+            <div className="mt-6 text-center">
+              <button
+                onClick={onOpenUpdates}
+                className="text-xs text-white/60 hover:text-white underline underline-offset-4"
+              >
+                버전 · 업데이트 확인
+              </button>
             </div>
           </div>
         </div>

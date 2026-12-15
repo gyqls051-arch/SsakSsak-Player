@@ -7,6 +7,7 @@
    * runtime without rebuilding. Tailwind's accent token reads --accent-rgb. */
   --accent-rgb: 255 107 53;
   --accent-hover-rgb: 255 133 86;
+  color-scheme: dark;
 }
 
 html,
@@ -26,9 +27,37 @@ button {
   cursor: pointer;
 }
 
+/* 키보드로 이동할 때만 보이는 포커스 표시 */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+[role='dialog']:focus,
+[role='alertdialog']:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @layer components {
   .ctrl-btn {
     @apply w-8 h-8 rounded flex items-center justify-center bg-white/5 hover:bg-white/10 text-white text-sm transition disabled:opacity-30 disabled:cursor-not-allowed;
+  }
+  .dialog-btn {
+    @apply px-4 py-1.5 text-xs rounded bg-white/10 hover:bg-white/20 text-white;
+  }
+  .dialog-btn-primary {
+    @apply bg-accent hover:bg-accent-hover text-black font-semibold;
+  }
+  .dialog-btn-danger {
+    @apply bg-red-700 hover:bg-red-600 text-white font-semibold;
   }
 }
 

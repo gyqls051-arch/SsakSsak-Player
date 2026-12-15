@@ -12,9 +12,11 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "preview": "vite preview",
-    "electron:build": "npm run build && electron-builder",
+    "electron:build": "npm run verify:bin && npm run build && electron-builder --publish never",
     "setup:bin": "pwsh -ExecutionPolicy Bypass -File scripts/setup-binaries.ps1",
-    "test": "node --test \"tests/**/*.test.js\""
+    "verify:bin": "pwsh -ExecutionPolicy Bypass -File scripts/setup-binaries.ps1 -VerifyOnly",
+    "release:assets": "node scripts/release-assets.js",
+    "test": "node --test \"tests/**/*.test.{js,cjs}\""
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
@@ -31,7 +33,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
     "concurrently": "^9.0.1",
-    "electron": "^33.3.2",
+    "electron": "^45.7.0",
     "electron-builder": "^26.0.12",
     "eslint": "^9.13.0",
     "eslint-plugin-react-hooks": "^5.0.0",

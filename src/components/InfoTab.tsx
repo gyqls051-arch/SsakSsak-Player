@@ -26,10 +26,35 @@ function formatDuration(s?: string): string {
 
 export default function InfoTab() {
   const info = usePlayerStore((s) => s.ffprobe);
+  const failed = usePlayerStore((s) => s.ffprobeFailed);
   const filename = usePlayerStore((s) => s.filename);
+
+  const retry = async () => {
+    const { filename: target, setFfprobe } = usePlayerStore.getState();
+    if (!target) return;
+    setFfprobe(null);
+    const result = await window.offcut.ffprobe.info(target).catch(() => null);
+    if (usePlayerStore.getState().filename === target) setFfprobe(result, !result);
+  };
 
   if (!filename) {
     return <div className="p-4 text-xs text-white/30 text-center">파일이 열려있지 않습니다</div>;
+  }
+  if (failed) {
+    return (
+      <div className="p-4 text-xs text-white/60 text-center space-y-3 leading-relaxed">
+        <p>
+          영상 정보를 읽지 못했어요.
+          <br />
+          파일이 손상되었거나 사용 중일 수 있어요.
+          <br />
+          재생은 계속할 수 있어요.
+        </p>
+        <button onClick={retry} className="dialog-btn">
+          다시 읽기
+        </button>
+      </div>
+    );
   }
   if (!info) {
     return (

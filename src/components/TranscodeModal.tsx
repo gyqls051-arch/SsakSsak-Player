@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePlayerStore } from '../store/playerStore';
+import { askConfirm } from '../store/dialogStore';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { formatTime, formatBytes } from '../utils/format';
+import { describeFailure, type FailureInfo } from '../utils/errors';
+import FailureDetail from './FailureDetail';
 
 interface Props {
   open: boolean;
@@ -39,7 +43,9 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const [outputName, setOutputName] = useState<string>('');
   const [phase, setPhase] = useState<Phase>('config');
   const [progress, setProgress] = useState<TranscodeProgress | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failure, setFailure] = useState<FailureInfo | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [resultPath, setResultPath] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number>(0);
 
@@ -108,14 +114,16 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const handleStart = useCallback(async () => {
     if (!filename || !outputPath) return;
     if (selected?.needsDuration && (!duration || duration <= 0)) {
-      setErrorMsg('이 프리셋은 영상 길이가 필요합니다. ffprobe 정보가 로드되지 않았습니다.');
+      setNotice('이 프리셋은 영상 길이가 필요해요. 정보 탭에서 영상 정보를 다시 읽거나 다른 프리셋을 골라 주세요.');
       return;
     }
     if (selected?.needsInputBitrate && (!inputBitrate || inputBitrate <= 0)) {
-      setErrorMsg('이 프리셋은 원본 영상의 비트레이트 정보가 필요합니다. ffprobe 정보가 로드되지 않았습니다.');
+      setNotice('이 프리셋은 원본 비트레이트 정보가 필요해요. 정보 탭에서 영상 정보를 다시 읽거나 다른 프리셋을 골라 주세요.');
       return;
     }
-    setErrorMsg(null);
+    setFailure(null);
+    setNotice(null);
+    setCancelling(false);
     setProgress({ jobId: '', seconds: 0, ratio: 0 });
     setPhase('running');
     setStartedAt(Date.now());
@@ -127,39 +135,62 @@ export default function TranscodeModal({ open, onClose }: Props) {
         duration,
         inputBitrate,
       });
+      if ('cancelled' in result) {
+        setPhase('config');
+        setNotice('변환하지 않았어요. 원본 영상은 그대로예요.');
+        return;
+      }
       setResultPath(result.output);
       setPhase('done');
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setFailure(describeFailure(e));
       setPhase('error');
     }
   }, [filename, outputPath, presetKey, duration, inputBitrate, selected]);
 
   const handleCancel = useCallback(async () => {
-    if (phase === 'running') await window.offcut.transcode.cancel();
-    else onClose();
-  }, [phase, onClose]);
+    const ok = await askConfirm({
+      title: '변환을 중단할까요?',
+      body: '지금까지 변환한 내용은 저장되지 않아요.',
+      confirmLabel: '변환 중단하기',
+      cancelLabel: '계속 변환',
+    });
+    if (!ok) return;
+    setCancelling(true);
+    await window.offcut.transcode.cancel();
+  }, []);
 
   const handleClose = useCallback(() => {
     if (phase === 'running') return;
     setPhase('config');
     setProgress(null);
-    setErrorMsg(null);
+    setFailure(null);
+    setNotice(null);
     setResultPath(null);
     onClose();
   }, [phase, onClose]);
+
+  const ref = useModalFocus<HTMLDivElement>(open, handleClose);
 
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="w-[560px] max-w-[90vw] max-h-[90vh] bg-bg-surface border border-white/10 rounded-lg shadow-2xl overflow-hidden flex flex-col">
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="transcode-title"
+        tabIndex={-1}
+        className="w-[560px] max-w-[90vw] max-h-[90vh] bg-bg-surface border border-white/10 rounded-lg shadow-2xl overflow-hidden flex flex-col"
+      >
         <div className="flex items-center justify-between px-5 py-3 border-b border-white/5 shrink-0">
-          <h2 className="text-sm font-semibold">용량 줄이기 / 트랜스코딩</h2>
+          <h2 id="transcode-title" className="text-sm font-semibold">용량 줄이기 / 트랜스코딩</h2>
           <button
             onClick={handleClose}
             disabled={phase === 'running'}
-            className="text-white/40 hover:text-white text-lg disabled:opacity-30 disabled:cursor-not-allowed"
+            aria-label="닫기"
+            className="text-white/60 hover:text-white text-lg disabled:opacity-30 disabled:cursor-not-allowed"
           >
             ✕
           </button>
@@ -216,6 +247,8 @@ export default function TranscodeModal({ open, onClose }: Props) {
                 <div className="flex gap-2">
                   <input
                     value={outputDir}
+                    aria-label="저장할 폴더"
+                    spellCheck={false}
                     onChange={(e) => setOutputDir(e.target.value)}
                     disabled={phase === 'running'}
                     className="flex-1 px-2 py-1.5 text-xs font-mono bg-white/5 border border-white/10 rounded outline-none focus:border-accent disabled:opacity-50"
@@ -230,6 +263,8 @@ export default function TranscodeModal({ open, onClose }: Props) {
                 </div>
                 <input
                   value={outputName}
+                  aria-label="저장할 파일 이름"
+                  spellCheck={false}
                   onChange={(e) => setOutputName(e.target.value)}
                   disabled={phase === 'running'}
                   className="w-full mt-2 px-2 py-1.5 text-xs font-mono bg-white/5 border border-white/10 rounded outline-none focus:border-accent disabled:opacity-50"
@@ -243,7 +278,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
                     ~{formatBytes(estimatedSize)}
                     {inputSize > 0 && (
                       <span className="text-white/40 ml-2">
-                        ({Math.round((estimatedSize / inputSize) * 100)}% of 원본)
+                        (원본의 {Math.round((estimatedSize / inputSize) * 100)}%)
                       </span>
                     )}
                   </span>
@@ -252,7 +287,14 @@ export default function TranscodeModal({ open, onClose }: Props) {
 
               {phase === 'running' && progress && (
                 <div className="space-y-2 pt-2">
-                  <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-label="변환 진행률"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(progress.ratio * 100)}
+                    className="h-2 rounded-full bg-white/10 overflow-hidden"
+                  >
                     <div
                       className="h-full bg-accent transition-[width] duration-300"
                       style={{ width: `${Math.round(progress.ratio * 100)}%` }}
@@ -263,23 +305,44 @@ export default function TranscodeModal({ open, onClose }: Props) {
                     <span>
                       {formatTime(progress.seconds)} / {formatTime(duration)}
                     </span>
-                    <span>{eta !== null ? `남은시간 ${formatTime(eta)}` : '계산중…'}</span>
+                    <span>
+                      {cancelling
+                        ? '중단하는 중…'
+                        : eta !== null
+                          ? `남은 시간 ${formatTime(eta)}`
+                          : '변환 준비 중…'}
+                    </span>
                   </div>
                 </div>
               )}
 
               {phase === 'done' && resultPath && (
                 <div className="bg-emerald-900/30 border border-emerald-500/30 rounded p-3 space-y-2">
-                  <div className="text-xs text-emerald-300">완료</div>
+                  <div className="text-xs text-emerald-300" role="status">
+                    변환을 마쳤어요
+                  </div>
                   <div className="text-[10px] font-mono truncate text-white/70" title={resultPath}>
                     {basename(resultPath)}
                   </div>
                 </div>
               )}
 
-              {(errorMsg || phase === 'error') && errorMsg && (
-                <div className="bg-red-900/30 border border-red-500/30 rounded p-3 text-xs text-red-200 whitespace-pre-wrap font-mono max-h-32 overflow-y-auto">
-                  {errorMsg}
+              {notice && phase === 'config' && (
+                <p
+                  role="status"
+                  className="bg-white/5 border border-white/10 rounded p-3 text-xs text-white/80"
+                >
+                  {notice}
+                </p>
+              )}
+
+              {phase === 'error' && failure && (
+                <div
+                  role="alert"
+                  className="bg-red-900/30 border border-red-500/30 rounded p-3 space-y-2"
+                >
+                  <p className="text-xs font-semibold">영상을 변환하지 못했어요</p>
+                  <FailureDetail {...failure} />
                 </div>
               )}
             </>
@@ -300,16 +363,17 @@ export default function TranscodeModal({ open, onClose }: Props) {
                 disabled={!filename || !outputPath}
                 className="px-4 py-1.5 text-xs rounded bg-accent hover:bg-accent-hover text-black font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
               >
-                시작
+                변환 시작
               </button>
             </>
           )}
           {phase === 'running' && (
             <button
               onClick={handleCancel}
-              className="px-4 py-1.5 text-xs rounded bg-red-600/80 hover:bg-red-600 text-white font-semibold"
+              disabled={cancelling}
+              className="dialog-btn dialog-btn-danger disabled:opacity-40"
             >
-              취소
+              변환 중단
             </button>
           )}
           {phase === 'done' && resultPath && (
@@ -340,13 +404,10 @@ export default function TranscodeModal({ open, onClose }: Props) {
                 onClick={() => setPhase('config')}
                 className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
               >
-                다시 시도
+                설정 바꾸기
               </button>
-              <button
-                onClick={handleClose}
-                className="px-4 py-1.5 text-xs rounded bg-accent hover:bg-accent-hover text-black font-semibold"
-              >
-                닫기
+              <button onClick={handleStart} className="dialog-btn dialog-btn-primary">
+                다시 시도
               </button>
             </>
           )}

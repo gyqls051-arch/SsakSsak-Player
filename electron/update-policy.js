@@ -6,7 +6,7 @@ function scalar(text) {
   const value = text.trim();
   if (/^".*"$/.test(value)) { try { return JSON.parse(value); } catch { return ''; } }
   if (/^'.*'$/.test(value)) return value.slice(1, -1).replace(/''/g, "'");
-  if (!value || /^(?:null|true|false|~|TODO|REPLACE|CONFIGURE|CHANGEME)$/i.test(value) || /[\[\]{}&*!<>#]/.test(value)) return '';
+  if (!value || /^(?:null|true|false|~|TODO|REPLACE|CONFIGURE|CHANGEME)$/i.test(value) || /[[\]{}&*!<>#]/.test(value)) return '';
   return value;
 }
 function trustedConfig(text, repo) {

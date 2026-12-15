@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { askConfirm } from '../store/dialogStore';
 import { useNotesStore } from '../store/notesStore';
 import { usePlayerStore } from '../store/playerStore';
 import { formatTime } from '../utils/format';
@@ -61,8 +62,18 @@ export default function NotesTab({ onAddNote, onExportNotes }: Props) {
                   {n.frame != null && <span className="text-white/30"> · {n.frame}f</span>}
                 </button>
                 <button
-                  onClick={() => remove(n.id)}
-                  className="ml-auto text-white/30 hover:text-white text-xs px-1"
+                  onClick={async () => {
+                    const ok =
+                      !n.text.trim() ||
+                      (await askConfirm({
+                        title: '이 메모를 삭제할까요?',
+                        body: `${formatTime(n.time)} 위치의 메모가 사라지고 되돌릴 수 없어요.`,
+                        confirmLabel: '메모 삭제하기',
+                      }));
+                    if (ok) remove(n.id);
+                  }}
+                  aria-label={`${formatTime(n.time)} 메모 삭제`}
+                  className="ml-auto text-white/60 hover:text-white text-xs px-1"
                   title="메모 삭제"
                 >
                   ✕
@@ -71,6 +82,7 @@ export default function NotesTab({ onAddNote, onExportNotes }: Props) {
               <textarea
                 id={`note-${n.id}`}
                 value={n.text}
+                aria-label={`${formatTime(n.time)} 메모 내용`}
                 onChange={(e) => update(n.id, e.target.value)}
                 placeholder="고칠 내용을 적어주세요…"
                 rows={2}
@@ -117,7 +129,15 @@ export default function NotesTab({ onAddNote, onExportNotes }: Props) {
           <div className="flex items-center justify-between pt-0.5">
             <span className="text-white/40">{notes.length} 개</span>
             <button
-              onClick={() => filename && clearVideo(filename)}
+              onClick={async () => {
+                if (!filename) return;
+                const ok = await askConfirm({
+                  title: `이 영상의 메모 ${notes.length}개를 모두 삭제할까요?`,
+                  body: '삭제한 메모는 되돌릴 수 없어요. 필요하면 먼저 텍스트로 내보내 주세요.',
+                  confirmLabel: '모두 삭제하기',
+                });
+                if (ok) clearVideo(filename);
+              }}
               className="text-white/40 hover:text-white"
             >
               전체 지우기

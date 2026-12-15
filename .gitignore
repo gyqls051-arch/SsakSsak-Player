@@ -25,3 +25,7 @@ resources/bin/*.dll
 
 # 릴리스 해시 계산용 임시 다운로드(ffmpeg 등) — 커밋하지 않는다
 .tmp-release-hash/
+
+# 빌드 캐시 · 도구 잠금 파일
+*.tsbuildinfo
+.claude/*.lock

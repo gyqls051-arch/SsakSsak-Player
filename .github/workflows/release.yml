@@ -1,5 +1,7 @@
 name: Release
 
+# v0.3.0 처럼 package.json 버전과 같은 태그를 올리면 검증 · 빌드 후 초안 릴리스를 만든다.
+# 다른 이름의 태그(icons-…, manual-… 등)로 올린 자산은 이 검증을 거치지 않으므로 쓰지 않는다.
 on:
   push:
     tags:
@@ -14,9 +16,11 @@ concurrency:
 
 jobs:
   build:
-    name: Build Windows installer and publish release
+    name: Build Windows installer and draft release
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,21 +32,46 @@ jobs:
       - name: Verify tag matches package.json version
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}" -replace '^v',''
           $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($tag -ne $pkg) { throw "tag $tag != package.json $pkg — bump version first" }
+          if ($env:RELEASE_TAG -cne "v$pkg") { throw "tag $env:RELEASE_TAG != package.json v$pkg — bump version first" }
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Download mpv + LGPL FFmpeg binaries
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Download pinned mpv + LGPL FFmpeg (SHA-256 verified)
+        run: npm run setup:bin
+
+      - name: Verify binaries, build renderer and installer
+        run: npm run electron:build
+
+      - name: Verify versions and write SHA256SUMS.txt
         shell: pwsh
-        run: ./scripts/setup-binaries.ps1
+        run: |
+          npm run release:assets -- --tag $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0) { throw 'release asset verification failed' }
 
-      - name: Build renderer
-        run: npm run build
-
-      - name: Build installer and publish to GitHub Releases
-        run: npx electron-builder --win --publish always
+      # 초안으로만 올린다. 설치 파일을 확인한 사람이 GitHub 에서 직접 게시한다.
+      # 같은 태그의 릴리스가 이미 있으면 덮어쓰지 않고 실패한다.
+      - name: Create draft release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $assets = @(
+            'release/SsakSsak-Player-Setup.exe'
+            "release/SsakSsak-Player-Setup-$version.exe"
+            'release/SsakSsak-Player-Setup.exe.blockmap'
+            'release/latest.yml'
+            'release/LICENSE'
+            'release/THIRD_PARTY_LICENSES.md'
+            'release/SHA256SUMS.txt'
+          )
+          gh release create $env:RELEASE_TAG @assets --draft --verify-tag --title "싹싹김치 플레이어 $env:RELEASE_TAG" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'draft release creation failed' }

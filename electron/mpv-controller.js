@@ -330,7 +330,11 @@ class MpvController {
         this._emit();
       }
       return { loadId, stale: false };
-    } catch (error) {
+    } catch (cause) {
+      // node-mpv 는 Error 가 아닌 일반 객체로 거절해 화면에 '[object Object]' 로만 전달된다.
+      const error = cause instanceof Error
+        ? cause
+        : new Error(`손상되었거나 지원하지 않는 파일입니다 (${cause?.verbose || 'mpv load'})`);
       if (loadId === this.activeLoadId && loadId === this.nextLoadId) {
         this.lastStatus = {
           ...this.lastStatus,
@@ -341,7 +345,7 @@ class MpvController {
           paused: true,
           eofReached: false,
           loading: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: error.message,
         };
         this._emit();
       }

@@ -59,7 +59,9 @@ if (!gotLock) {
       void trackOperation(warmupMpv());
     }, 300);
 
-    void require('./update-policy').startUpdates({ app, updater: autoUpdater, repo: 'SsakSsak-Player' });
+    void require('./update-policy')
+      .startUpdates({ app, updater: autoUpdater, repo: 'SsakSsak-Player' })
+      .then((enabled) => { state.autoUpdateEnabled = enabled; });
   });
 
   app.on('before-quit', (event) => {

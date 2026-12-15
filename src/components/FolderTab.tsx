@@ -65,17 +65,18 @@ export default function FolderTab({ onOpen, onOpenFolder }: Props) {
       </div>
       <div className="flex-1 overflow-y-auto">
         {files.map((f, i) => (
-          <div
+          <button
             key={f}
             onClick={() => onOpen(f)}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer truncate ${
+            aria-current={i === idx ? 'true' : undefined}
+            className={`w-full -outline-offset-2 text-left flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer truncate ${
               i === idx ? 'bg-accent/15 text-accent' : 'hover:bg-white/5 text-white/70'
             }`}
             title={f}
           >
             <span className="text-white/25 tabular-nums shrink-0">{i + 1}</span>
             <span className="truncate">{basename(f)}</span>
-          </div>
+          </button>
         ))}
       </div>
     </div>
