@@ -47,6 +47,10 @@ test('제거 목록: 포장한 파일을 하나씩 지우고, 폴더는 안쪽�
     assert.ok(removed.indexOf(parent) > removed.indexOf(dir), `${dir} 는 ${parent || '$INSTDIR'} 보다 먼저`);
   }
 
+  // 정션 검사는 설치 폴더부터 바깥 → 안쪽 순서로 모든 폴더에 한다.
+  const checked = [...nsh.matchAll(/ssakRejectReparse "\$INSTDIR\\?(.*)"$/gm)].map((m) => m[1]);
+  assert.deepEqual(checked, ['', ...removed.slice(0, -1).reverse()]);
+
   // 통째로 지우는 명령과 와일드카드 삭제가 어디에도 없다.
   const script = `${nsh}\n${fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8')}`.replace(/^\s*#.*$/gm, '');
   assert.doesNotMatch(script, /RMDir\s+\/r/i);
@@ -120,6 +124,8 @@ SectionEnd
     env: { ...process.env, SSAK_TEST_UPDATED: updated ? '1' : '0' },
   }).status;
   const files = (dir) => listAppFiles(dir).files;
+  // 정션이 섞인 폴더용: 정션 안까지 포함한 모든 이름.
+  const allNames = (dir) => fs.readdirSync(dir, { recursive: true }).sort();
 
   for (const updated of [false, true]) {
     const mixed = install();
@@ -132,6 +138,25 @@ SectionEnd
     const clean = install();
     assert.equal(run(clean, updated), 0);
     assert.ok(!fs.existsSync(clean), '앱 파일만 있었으면 설치 폴더까지 사라진다');
+  }
+
+  // 설치 폴더나 그 안의 폴더가 정션이면 제거 · 업데이트 모두 한 개도 지우지 않고 멈춘다.
+  for (const updated of [false, true]) {
+    for (const linked of ['', 'locales', 'resources', 'resources/bin', 'resources/app.asar.unpacked/node_modules']) {
+      const dir = install();
+      put(dir, USER_FILES, 'mine');
+      const outside = path.join(work, `바깥 ${fs.readdirSync(work).length}`);
+      const inside = path.join(dir, linked);
+      fs.renameSync(inside, outside);
+      fs.symlinkSync(outside, inside, 'junction');
+      const all = () => [files(outside), linked ? allNames(dir) : []];
+      const before = all();
+      assert.ok(before[0].length > 0);
+      assert.equal(run(dir, updated), 2, `${linked || '설치 폴더'} 정션`);
+      assert.deepEqual(all(), before);
+      assert.ok(fs.lstatSync(inside).isSymbolicLink());
+      fs.unlinkSync(inside);
+    }
   }
 
   // 앱 파일 하나가 사용 중이면 업데이트를 멈추고 모두 제자리에 되돌린다.

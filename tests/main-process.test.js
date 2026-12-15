@@ -162,6 +162,26 @@ test('구간 내보내기도 저장 창에서 고른 뒤 생긴 파일을 덮어
   await assert.rejects(call('clip:extract', { input: w.input, output, start: 0, end: 1 }), /승인하지 않은/);
 });
 
+test('구간 작업이 형식이나 입력 때문에 거부돼도 덮어쓰기 허락이 다음 작업에 남지 않는다', async () => {
+  const w = workspace();
+  const mkv = path.join(w.dir, '기존.mkv');
+  fs.writeFileSync(mkv, 'old');
+  await new Promise((r) => setTimeout(r, 50));
+  dialog.savePath = mkv;
+  for (const [channel, input, error] of [
+    ['clip:export', w.input, /허용되지 않은 출력 형식/],
+    ['clip:gif', w.input, /허용되지 않은 출력 형식/],
+    ['clip:extract', '', /누락/],
+  ]) {
+    const output = await call('dialog:saveFile');
+    assert.equal(state.approvedOutputPaths.size, 1);
+    await assert.rejects(call(channel, { input, output, start: 0, end: 1 }), error);
+    assert.equal(state.approvedOutputPaths.size, 0);
+    await assert.rejects(call('clip:extract', { input: w.input, output, start: 0, end: 1 }), /승인하지 않은/);
+  }
+  assert.equal(w.read('기존.mkv'), 'old');
+});
+
 test('같은 출력 파일로 두 작업을 동시에 시작할 수 없다', async () => {
   const w = workspace();
   ff.hold = 'work';
@@ -211,10 +231,69 @@ test('하드 링크가 없는 파일 시스템(exFAT)에서도 새로 저장하�
   await utils.writeFileAtomic(target, 'three', undefined, { replace: utils.fileIdentity(target) });
   assert.equal(w.read('마커.xmp'), 'three');
 
-  // 복사하다 실패하면 내가 만든 파일만 치운다.
+  // 복사하다 실패하면 경로로 지우지 않고, 남은 파일의 위치를 알린다.
   failCopy(t, async () => {});
-  await assert.rejects(utils.writeFileAtomic(path.join(w.dir, '실패.xmp'), 'x'), { code: 'EBUSY' });
-  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['마커.xmp', '마커_2.xmp', '원본.mp4'].sort());
+  await assert.rejects(utils.writeFileAtomic(path.join(w.dir, '실패.xmp'), 'x'), { code: 'EBUSY', message: /실패\.xmp/ });
+  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['마커.xmp', '마커_2.xmp', '실패.xmp', '원본.mp4'].sort());
+});
+
+// 하드 링크가 없는 드라이브에서 최종 이름을 새로 만든 직후 edit(파일, 핸들) 을 실행한다.
+function afterCreate(t, target, edit) {
+  noHardLink(t);
+  const { open } = fs.promises;
+  t.mock.method(fs.promises, 'open', async (file, flags) => {
+    const handle = await open(file, flags);
+    if (flags === 'wx' && file === target) edit(file, handle);
+    return handle;
+  });
+}
+
+test('하드 링크가 없을 때: 만든 직후 이름을 빼앗기면 성공으로 치지 않고 다른 이름으로 저장한다', async (t) => {
+  const w = workspace();
+  afterCreate(t, w.output, (file) => {
+    fs.renameSync(file, path.join(w.dir, '옮겨진 내 파일'));
+    fs.writeFileSync(file, '남의 파일');
+  });
+  const saved = await utils.writeOutput({ path: w.output, replace: null }, 'mine');
+  assert.equal(w.read('결과.mp4'), '남의 파일');
+  assert.equal(saved, path.join(w.dir, '결과_2.mp4'));
+  assert.equal(w.read('결과_2.mp4'), 'mine');
+});
+
+test('하드 링크가 없을 때: 파일 번호를 알 수 없으면 성공으로 치지 않고, 파일은 남겨 위치를 알린다', async (t) => {
+  const w = workspace();
+  afterCreate(t, w.output, (_file, handle) => {
+    const { stat } = handle;
+    handle.stat = async (options) => Object.assign(await stat.call(handle, options), { ino: 0n });
+  });
+  await assert.rejects(utils.writeOutput({ path: w.output, replace: null }, 'mine'), /확인할 수 없는 드라이브.*\n.*결과\.mp4/);
+  assert.equal(w.read('결과.mp4'), 'mine');
+});
+
+test('덮어쓰기 직전: 크기와 수정 시각까지 같은 다른 파일도 파일 번호로 구분해 지킨다', async (t) => {
+  for (const linkless of [false, true]) {
+    const w = workspace();
+    const other = path.join(w.dir, '다른 파일');
+    const when = new Date('2026-01-01T00:00:00Z');
+    for (const [file, text] of [[w.output, 'AAAA'], [other, 'BBBB']]) {
+      fs.writeFileSync(file, text);
+      fs.utimesSync(file, when, when);
+    }
+    const replace = utils.fileIdentity(w.output);
+    const stamp = (identity) => identity.split(':').slice(2).join(':');
+    assert.equal(stamp(utils.fileIdentity(other)), stamp(replace));
+    const { rename } = fs.promises;
+    const renames = t.mock.method(fs.promises, 'rename', async (from, to) => {
+      fs.renameSync(other, w.output);
+      return rename(from, to);
+    });
+    if (linkless) noHardLink(t);
+    const saved = await utils.writeOutput({ path: w.output, replace }, 'mine');
+    renames.mock.restore();
+    assert.equal(w.read('결과.mp4'), 'BBBB');
+    assert.equal(saved, path.join(w.dir, '결과_2.mp4'));
+    assert.equal(w.read('결과_2.mp4'), 'mine');
+  }
 });
 
 test('하드 링크가 없을 때: 예약한 이름을 다른 앱이 가져가면 0바이트 파일이라도 지우지 않는다', async (t) => {
