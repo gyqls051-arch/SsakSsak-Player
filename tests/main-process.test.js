@@ -12,7 +12,7 @@ const stub = (name, exports) => {
 };
 
 const handlers = new Map();
-const dialog = { answers: [], boxes: [], savePath: null, onBox: null };
+const dialog = { answers: [], boxes: [], savePath: null, onSave: null, onBox: null };
 stub('electron', {
   app: { isPackaged: false, getPath: () => os.tmpdir(), getVersion: () => '0.0.0' },
   BrowserWindow: class {},
@@ -23,7 +23,10 @@ stub('electron', {
       await dialog.onBox?.(options);
       return { response: dialog.answers.shift() ?? options.cancelId };
     },
-    showSaveDialog: async () => ({ canceled: false, filePath: dialog.savePath }),
+    showSaveDialog: async () => {
+      dialog.onSave?.();
+      return { canceled: false, filePath: dialog.savePath };
+    },
   },
   shell: {}, protocol: {}, Menu: {}, clipboard: {}, nativeImage: {}, net: {},
 });
@@ -68,7 +71,7 @@ function workspace() {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ssakssak-ipc-')));
   const input = path.join(dir, '원본.mp4');
   fs.writeFileSync(input, 'source');
-  Object.assign(dialog, { answers: [], boxes: [], savePath: null, onBox: null });
+  Object.assign(dialog, { answers: [], boxes: [], savePath: null, onSave: null, onBox: null });
   Object.assign(ff, { calls: [], procs: [], hold: null, beforeExit: null });
   state.approvedOutputPaths.clear();
   return { dir, input, output: path.join(dir, '결과.mp4'), read: (name) => fs.readFileSync(path.join(dir, name), 'utf8') };
@@ -173,11 +176,30 @@ test('같은 출력 파일로 두 작업을 동시에 시작할 수 없다', asy
   assert.equal(state.activeOutputs.size, 0);
 });
 
-test('하드 링크가 없는 파일 시스템(exFAT)에서도 새로 저장하고, 있는 파일은 지킨다', async (t) => {
-  const w = workspace();
+// 하드 링크가 없는 드라이브에서 복사하는 도중 before 를 실행하고 EBUSY 로 실패시킨다.
+function failCopy(t, before) {
+  noHardLink(t);
+  const { open } = fs.promises;
+  t.mock.method(fs.promises, 'open', async (file, flags) => {
+    const handle = await open(file, flags);
+    if (flags === 'wx') {
+      handle.write = async () => {
+        await before(file);
+        throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      };
+    }
+    return handle;
+  });
+}
+function noHardLink(t) {
   t.mock.method(fs.promises, 'link', async () => {
     throw Object.assign(new Error('EISDIR: illegal operation on a directory, link'), { code: 'EISDIR' });
   });
+}
+
+test('하드 링크가 없는 파일 시스템(exFAT)에서도 새로 저장하고, 있는 파일은 지킨다', async (t) => {
+  const w = workspace();
+  noHardLink(t);
   const target = path.join(w.dir, '마커.xmp');
   await utils.writeFileAtomic(target, 'one');
   assert.equal(w.read('마커.xmp'), 'one');
@@ -185,10 +207,161 @@ test('하드 링크가 없는 파일 시스템(exFAT)에서도 새로 저장하�
   assert.equal(w.read('마커.xmp'), 'one');
   assert.equal(await utils.writeOutput({ path: target, replace: null }, 'two'), path.join(w.dir, '마커_2.xmp'));
 
-  // 이름을 차지한 뒤 옮기기에 실패하면 내가 만든 빈 파일만 치운다.
-  t.mock.method(fs.promises, 'rename', async () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); });
+  // 덮어쓰기를 허락받은 파일은 여기서도 교체된다.
+  await utils.writeFileAtomic(target, 'three', undefined, { replace: utils.fileIdentity(target) });
+  assert.equal(w.read('마커.xmp'), 'three');
+
+  // 복사하다 실패하면 내가 만든 파일만 치운다.
+  failCopy(t, async () => {});
   await assert.rejects(utils.writeFileAtomic(path.join(w.dir, '실패.xmp'), 'x'), { code: 'EBUSY' });
   assert.deepEqual(fs.readdirSync(w.dir).sort(), ['마커.xmp', '마커_2.xmp', '원본.mp4'].sort());
+});
+
+test('하드 링크가 없을 때: 예약한 이름을 다른 앱이 가져가면 0바이트 파일이라도 지우지 않는다', async (t) => {
+  const w = workspace();
+  const target = path.join(w.dir, '마커.xmp');
+  failCopy(t, async (file) => {
+    if (file !== target) return;
+    fs.renameSync(file, path.join(w.dir, '옮겨진 내 파일'));
+    fs.writeFileSync(file, '');
+  });
+  await assert.rejects(utils.writeFileAtomic(target, 'x'), { code: 'EBUSY' });
+  assert.equal(w.read('마커.xmp'), '', '다른 앱의 빈 파일이 남아 있어야 한다');
+});
+
+test('하드 링크가 없을 때: 복사가 끝나기 전에 이름을 빼앗기면 그 파일은 두고 다른 이름으로 저장한다', async (t) => {
+  const w = workspace();
+  noHardLink(t);
+  const { open } = fs.promises;
+  t.mock.method(fs.promises, 'open', async (file, flags) => {
+    const handle = await open(file, flags);
+    if (flags === 'wx' && file === w.output) {
+      const { sync } = handle;
+      handle.sync = async () => {
+        await sync.call(handle);
+        fs.renameSync(file, path.join(w.dir, '옮겨진 내 파일'));
+        fs.writeFileSync(file, '남의 파일');
+      };
+    }
+    return handle;
+  });
+  const saved = await utils.writeOutput({ path: w.output, replace: null }, 'mine');
+  assert.equal(w.read('결과.mp4'), '남의 파일');
+  assert.equal(saved, path.join(w.dir, '결과_2.mp4'));
+  assert.equal(w.read('결과_2.mp4'), 'mine');
+});
+
+test('덮어쓰기 직전: 마지막 확인과 이동 사이에 바뀐 파일도 지키고 다른 이름으로 저장한다', async (t) => {
+  for (const linkless of [false, true]) {
+    const w = workspace();
+    fs.writeFileSync(w.output, 'old');
+    const replace = utils.fileIdentity(w.output);
+    const { rename } = fs.promises;
+    const renames = t.mock.method(fs.promises, 'rename', async (from, to) => {
+      fs.writeFileSync(w.output, '다른 앱이 방금 저장한 내용');
+      return rename(from, to);
+    });
+    if (linkless) noHardLink(t);
+    const saved = await utils.writeOutput({ path: w.output, replace }, 'mine');
+    renames.mock.restore();
+    assert.equal(renames.mock.callCount(), 1);
+    assert.equal(w.read('결과.mp4'), '다른 앱이 방금 저장한 내용');
+    assert.equal(saved, path.join(w.dir, '결과_2.mp4'));
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), ['결과.mp4', '결과_2.mp4', '원본.mp4'].sort(), '임시 파일이 남지 않는다');
+  }
+});
+
+test('덮어쓰기: 이전 파일을 비켜 둔 사이 생긴 파일을 덮어쓰지 않고, 이전 파일도 남긴다', async (t) => {
+  const w = workspace();
+  fs.writeFileSync(w.output, 'old');
+  const replace = utils.fileIdentity(w.output);
+  const { rename } = fs.promises;
+  t.mock.method(fs.promises, 'rename', async (from, to) => {
+    await rename(from, to);
+    fs.writeFileSync(w.output, '끼어든 파일');
+  });
+  const saved = await utils.writeOutput({ path: w.output, replace }, 'mine');
+  assert.equal(w.read('결과.mp4'), '끼어든 파일');
+  assert.equal(w.read(path.basename(saved)), 'mine');
+  const kept = fs.readdirSync(w.dir).find((name) => name.includes('.ssakssak-old-'));
+  assert.equal(w.read(kept), 'old');
+});
+
+test('저장 창: 창을 열기 전부터 있던 파일만 교체하고, 닫힌 직후 생긴 파일은 다른 이름으로 저장한다', async () => {
+  const w = workspace();
+  const extract = (output) => call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+  dialog.savePath = w.output;
+  dialog.onSave = () => fs.writeFileSync(w.output, '그새 생긴 파일');
+  const result = await extract(await call('dialog:saveFile'));
+  assert.equal(w.read('결과.mp4'), '그새 생긴 파일');
+  assert.deepEqual(result, { path: path.join(w.dir, '결과_2.mp4'), renamed: true });
+
+  dialog.onSave = null;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(await extract(await call('dialog:saveFile')), { path: w.output, renamed: false });
+  assert.equal(w.read('결과.mp4'), 'new result');
+});
+
+test('원본 보호: 정션 · 하드 링크로 이름이 달라도 같은 파일이면 저장 창의 선택과 무관하게 거부한다', async () => {
+  const w = workspace();
+  const link = path.join(workspace().dir, '바로가기');
+  fs.symlinkSync(w.dir, link, 'junction');
+  const viaLink = path.join(link, '원본.mp4');
+  const hard = path.join(w.dir, '하드링크.mp4');
+  fs.linkSync(w.input, hard);
+  await new Promise((r) => setTimeout(r, 50));
+  for (const [input, output] of [[viaLink, w.input], [w.input, viaLink], [w.input, hard]]) {
+    for (const channel of ['clip:extract', 'clip:export']) {
+      dialog.savePath = output;
+      const picked = await call('dialog:saveFile');
+      await assert.rejects(call(channel, { input, output: picked, start: 0, end: 1 }), /덮어쓸 수 없습니다/);
+    }
+    dialog.answers = [0];
+    await assert.rejects(call('transcode:start', { input, output, presetKey: 'youtube-1080p' }), /덮어쓸 수 없습니다/);
+    assert.equal(w.read('원본.mp4'), 'source');
+  }
+  assert.equal(ff.calls.length, 0);
+  assert.equal(state.approvedOutputPaths.size, 0, '거부한 작업의 허락을 남기지 않는다');
+});
+
+test('취소와 저장의 경계: 받아들인 취소는 저장하지 않고, 저장 중이면 거절한다', async (t) => {
+  const w = workspace();
+  fs.writeFileSync(w.output, 'old');
+
+  // 확인창이 떠 있는 동안 취소하면 허락도 함께 버린다.
+  dialog.answers = [0];
+  dialog.onBox = async () => assert.equal(await call('transcode:cancel'), true);
+  assert.deepEqual(await start(w), { cancelled: true });
+  assert.equal(state.approvedOutputPaths.size, 0);
+  assert.equal(w.read('결과.mp4'), 'old');
+  dialog.onBox = null;
+
+  // ffmpeg 가 끝나기 직전의 취소는 받아들이고, 저장하지 않는다.
+  dialog.answers = [0];
+  ff.beforeExit = async () => assert.equal(await call('transcode:cancel'), true);
+  assert.deepEqual(await start(w), { cancelled: true });
+  assert.equal(w.read('결과.mp4'), 'old');
+  ff.beforeExit = null;
+
+  // 파일을 저장하기 시작한 뒤의 취소는 거절하고, 화면에 알린다.
+  const sent = [];
+  webContents.send = (channel, data) => sent.push([channel, data]);
+  const { link } = fs.promises;
+  let answer;
+  t.mock.method(fs.promises, 'link', async (...args) => {
+    answer ??= await call('transcode:cancel');
+    return link(...args);
+  });
+  dialog.answers = [0];
+  const done = await start(w);
+  webContents.send = () => {};
+  assert.equal(answer, false);
+  assert.equal(done.output, w.output);
+  assert.equal(w.read('결과.mp4'), 'new result');
+  const committing = sent.filter(([, data]) => data.committing);
+  assert.equal(committing.length, 1);
+  assert.equal(committing[0][1].jobId, done.jobId);
+  assert.equal(await call('transcode:cancel'), false, '끝난 뒤에는 취소할 것이 없다');
 });
 
 test('하드 링크 미지원이 아닌 오류는 다른 방법으로 다시 시도하지 않는다', async (t) => {
@@ -221,6 +394,7 @@ test('XMP: 재생 중인 원본만 허용하고, 묻는 사이 생긴 파일은 
     Object.assign(dialog, { answers: [1], boxes: [], onBox: null }); // 덮어쓰기
     assert.equal(await save(w.input), xmp);
     assert.match(w.read('원본.xmp'), /xmpmeta/);
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), ['다른영상.mp4', '원본.mp4', '원본.xmp'].sort(), '비켜 둔 이전 파일을 남기지 않는다');
 
     // 묻는 사이 다른 영상으로 바뀌면 저장하지 않는다.
     Object.assign(dialog, { answers: [0], boxes: [], onBox: () => { state.mpv.lastStatus.filename = other; } });
@@ -243,6 +417,88 @@ test('XMP: 링크된 폴더로 연 영상은 실제 폴더를 보여 주고 거�
     assert.ok(dialog.boxes[0].detail.includes(saved));
   } finally {
     state.mpv = null;
+  }
+});
+
+test('XMP: 확장자 없는 원본과 점이 있는 폴더에서도 같은 폴더의 다른 파일에만 저장한다', async (t) => {
+  const w = workspace();
+  const dir = path.join(w.dir, 'camera.v2');
+  fs.mkdirSync(dir);
+  const real = path.join(dir, 'take');
+  fs.writeFileSync(real, 'real video');
+  const opened = path.join(w.dir, '재생.mp4');
+  const save = () => call('markers:exportXmp', { videoPath: opened, captures: [{ time: 1 }], fps: 30 });
+  const open = (target) => {
+    fs.rmSync(opened, { force: true });
+    fs.symlinkSync(target, opened, 'file');
+  };
+  try {
+    open(real);
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    t.skip('이 PC 에서는 파일 심볼릭 링크를 만들 권한이 없다');
+    return;
+  }
+  state.mpv = { lastStatus: { filename: opened } };
+  try {
+    dialog.answers = [0];
+    assert.equal(await save(), path.join(dir, 'take.xmp'));
+    assert.match(dialog.boxes[0].message, /마커 파일을 만들까요/);
+    dialog.answers = [1]; // 이번에는 이미 있는 마커를 덮어쓴다
+    assert.equal(await save(), path.join(dir, 'take.xmp'));
+    dialog.answers = [0];
+    assert.equal(await save(), path.join(dir, 'take.ssakssak.xmp'));
+    assert.equal(fs.readFileSync(real, 'utf8'), 'real video');
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), ['camera.v2', '원본.mp4', '재생.mp4'].sort(), '폴더 밖에 만들지 않는다');
+
+    // 원본 자체가 .xmp 이름이거나 마커 이름이 원본의 하드 링크면 묻지도 않고 거부한다.
+    const odd = path.join(dir, 'odd.xmp');
+    fs.writeFileSync(odd, 'real video');
+    open(odd);
+    const asked = dialog.boxes.length;
+    await assert.rejects(save(), /같은 파일을 가리켜/);
+    fs.rmSync(path.join(dir, 'take.xmp'));
+    fs.linkSync(real, path.join(dir, 'take.xmp'));
+    open(real);
+    await assert.rejects(save(), /같은 파일을 가리켜/);
+    assert.equal(dialog.boxes.length, asked);
+    assert.equal(fs.readFileSync(real, 'utf8'), 'real video');
+  } finally {
+    state.mpv = null;
+  }
+});
+
+test('종료 팝업: 떠 있는 동안 시작된 내보내기를 중단하겠다고 하기 전에는 닫지 않는다', async () => {
+  const w = workspace();
+  const { createQuitPrompt } = require('../electron/quit-prompt.js');
+  const prompts = [];
+  let closed = 0;
+  state.quitPrompt = createQuitPrompt({
+    currentWork: require('../electron/windows.js').currentWork,
+    showPrompt: (info) => prompts.push(info),
+    confirmNative: async () => false,
+    close: () => { closed += 1; },
+  });
+  try {
+    dialog.savePath = w.output;
+    const output = await call('dialog:saveFile');
+    state.quitPrompt.request();
+    await call('app:quitPromptShown', prompts[0].promptId);
+    ff.hold = 'work';
+    const running = call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+    await until(() => ff.procs.length === 1);
+    await call('app:confirmQuit', prompts[0].promptId);
+    assert.equal(closed, 0);
+    assert.equal(prompts[1].working, true);
+    await call('app:confirmQuit', prompts[0].promptId);
+    await call('app:confirmQuit'); // 번호 없는 응답
+    assert.equal(closed, 0);
+    await call('app:confirmQuit', prompts[1].promptId);
+    assert.equal(closed, 1);
+    ff.procs[0].kill();
+    await assert.rejects(running);
+  } finally {
+    state.quitPrompt = null;
   }
 });
 

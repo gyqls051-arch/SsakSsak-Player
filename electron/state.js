@@ -50,6 +50,8 @@ module.exports = {
   warmupTimer: null,
   /** 종료하면 중단되는 내보내기(잘라내기 · 재인코딩 · GIF) 개수. 준비 단계부터 센다. */
   activeExports: 0,
+  /** 변환 · 내보내기를 시작할 때마다 늘어난다. 종료를 확인받은 뒤 새로 시작된 작업을 구분한다. */
+  workId: 0,
   /** 서명된 설치본에서 자동 업데이트가 실제로 켜졌는지. */
   autoUpdateEnabled: false,
   /** App-level shutdown state shared by windows and lifecycle hooks. */

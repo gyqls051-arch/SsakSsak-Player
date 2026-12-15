@@ -113,53 +113,173 @@ function fileIdentity(target) {
   return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`;
 }
 
+/**
+ * 두 경로가 같은 파일인지. 정션 · 심볼릭 링크 · 하드 링크로 이름만 다른 경우도 같다고 본다.
+ * output 은 아직 없어도 된다.
+ */
+function isSameFile(input, output) {
+  const source = canonicalExistingPath(input);
+  if (pathKey(source) === pathKey(canonicalOutputPath(output))) return true;
+  const target = fs.statSync(output, { bigint: true, throwIfNoEntry: false });
+  if (!target) return false;
+  if (pathKey(source) === pathKey(canonicalExistingPath(output))) return true;
+  const st = fs.statSync(source, { bigint: true });
+  return st.ino !== 0n && st.dev === target.dev && st.ino === target.ino;
+}
+
+/** 모든 변환 · 추출이 공통으로 쓴다. 저장 창에서 교체를 골랐어도 원본은 덮어쓸 수 없다. */
+function assertNotSource(input, output) {
+  if (isSameFile(input, output)) throw new Error('입력 파일을 출력으로 덮어쓸 수 없습니다');
+}
+
+/**
+ * 저장 창에서 돌아온 직후, 사용자가 교체를 허락했다고 볼 수 있는 파일의 식별값을 준다.
+ * 저장 창은 무엇을 확인받았는지 알려 주지 않으므로, 창을 연 뒤에 생기거나 바뀐 파일은
+ * 허락받지 않은 것으로 본다(null → 새 이름으로 저장). 이름 바꾸기 · 이동은 ctime 에 남는다.
+ */
+function approvedReplacement(target, openedAtMs) {
+  const identity = fileIdentity(target);
+  if (!identity) return null;
+  const st = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (!st) return null;
+  // 파일 시각은 시스템 시계보다 1~2ms 늦게 찍힐 수 있다.
+  return Math.max(st.birthtimeMs, st.ctimeMs, st.mtimeMs) < openedAtMs - 5 ? identity : null;
+}
+
 function targetExistsError(finalPath) {
   return Object.assign(new Error(`EEXIST: 같은 이름의 파일이 이미 있습니다: ${finalPath}`), { code: 'EEXIST' });
 }
 
 // 하드 링크가 없는 파일 시스템(exFAT · FAT32 · 일부 네트워크 드라이브)에서 나는 오류.
 // Windows 의 ERROR_INVALID_FUNCTION 을 libuv 가 EISDIR 로 바꿔 전달한다.
-const LINK_UNSUPPORTED = new Set(['EISDIR', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EMLINK', 'EINVAL', 'UNKNOWN']);
+const LINK_UNSUPPORTED = new Set([
+  'EISDIR', 'EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EMLINK', 'EINVAL', 'UNKNOWN',
+]);
+const COPY_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * source 의 내용을 finalPath 라는 '새 파일'로 만든다. 이미 있으면 EEXIST.
+ * 하드 링크는 한 번에 끝나고, 없는 파일 시스템에서는 직접 복사한다. source 는 남는다.
+ */
+async function placeExclusive(source, finalPath, shouldStop) {
+  try {
+    await fs.promises.link(source, finalPath);
+  } catch (error) {
+    if (!LINK_UNSUPPORTED.has(error.code)) throw error;
+    await copyExclusive(source, finalPath, shouldStop);
+  }
+}
+
+/**
+ * 하드 링크 대신: 'wx' 로 직접 만든 파일의 핸들에 끝까지 복사한다. 이름만 차지해 두고 나중에
+ * rename 하면 그 사이에 들어온 남의 파일을 덮어쓰므로 그렇게 하지 않는다.
+ * 복사하는 동안에는 덜 쓴 파일이 최종 이름으로 보인다(이 파일 시스템에서는 피할 수 없다).
+ */
+async function copyExclusive(source, finalPath, shouldStop) {
+  const input = await fs.promises.open(source, 'r');
+  try {
+    const output = await fs.promises.open(finalPath, 'wx');
+    let written = 0;
+    // 파일 번호를 주지 않거나 매번 바꾸는 드라이브에서는 소유 여부를 판단하지 않는다.
+    let identifiable = false;
+    const isMine = async () => {
+      const mine = await output.stat({ bigint: true });
+      const there = await fs.promises.lstat(finalPath, { bigint: true }).catch(() => null);
+      return mine.ino !== 0n && there?.ino === mine.ino && there.dev === mine.dev &&
+        mine.size === BigInt(written);
+    };
+    try {
+      identifiable = await isMine();
+      const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+      for (;;) {
+        if (shouldStop()) throw new Error('앱 종료 중이라 저장을 중단했습니다');
+        const { bytesRead } = await input.read(buffer, 0, buffer.length, written);
+        if (bytesRead === 0) break;
+        for (let offset = 0; offset < bytesRead;) {
+          const { bytesWritten } = await output.write(buffer, offset, bytesRead - offset, written);
+          offset += bytesWritten;
+          written += bytesWritten;
+        }
+      }
+      await output.sync();
+      // 복사하는 사이 다른 앱이 이 이름을 가져갔으면 그 파일은 두고 다른 이름으로 저장하게 한다.
+      if (identifiable && !(await isMine())) throw targetExistsError(finalPath);
+    } catch (error) {
+      // 핸들을 쥔 채로, 그 이름이 아직 내가 만들고 나만 쓴 파일일 때만 치운다.
+      // 확실하지 않으면 덜 쓴 파일을 남기는 편이 남의 파일을 지우는 것보다 낫다.
+      if (identifiable && await isMine().catch(() => false)) {
+        await fs.promises.unlink(finalPath).catch(() => {});
+      }
+      throw error;
+    } finally {
+      await output.close().catch(() => {});
+    }
+  } finally {
+    await input.close().catch(() => {});
+  }
+}
 
 /**
  * 임시 파일을 최종 이름으로 옮긴다. temp 와 final 은 같은 폴더에 있다.
  *  - replace 없음: 새 파일로만 만든다. 이미 있으면 EEXIST (절대 덮어쓰지 않음).
  *  - replace = fileIdentity(): 사용자가 덮어쓰기를 허락한 바로 그 파일일 때만 교체하고,
  *    그새 다른 파일로 바뀌었으면 EEXIST.
+ *
+ * Windows 에는 '이 파일일 때만 교체'하는 원자적 동작이 없다. 그래서 덮어쓰는 대신 기존 파일을
+ * 옆 이름으로 먼저 비켜 두고, 비켜 둔 것이 허락받은 파일이 맞는지 확인한 뒤에만 지운다.
+ * 남는 한계: ① 교체하는 짧은 사이에는 최종 이름이 비어 있고, 그때 꺼지면 이전 파일이
+ * '.ssakssak-old-' 이름으로 남는다. ② 다른 앱이 이전 파일을 연 채로 뒤늦게 쓰는 내용은 막지 못한다.
  */
 async function commitTempFile(tempPath, finalPath, { replace = null } = {}) {
+  let aside = null;
   if (replace) {
     const current = fileIdentity(finalPath);
-    if (current === replace) {
-      await fs.promises.rename(tempPath, finalPath);
-      return finalPath;
-    }
-    if (current) throw targetExistsError(finalPath);
+    if (current && current !== replace) throw targetExistsError(finalPath);
+    if (current) aside = await setAside(finalPath, replace);
   }
   try {
-    await fs.promises.link(tempPath, finalPath);
+    await placeExclusive(tempPath, finalPath, () => state.isQuitting);
   } catch (error) {
-    if (!LINK_UNSUPPORTED.has(error.code)) throw error;
-    await claimAndMove(tempPath, finalPath);
-    return finalPath;
+    if (aside) await putBack(aside, finalPath);
+    throw error;
   }
   await fs.promises.unlink(tempPath).catch(() => {});
+  if (aside) await fs.promises.unlink(aside).catch(() => {});
   return finalPath;
 }
 
-// 하드 링크 대신: 빈 파일을 배타적으로 만들어 이름을 먼저 차지한 뒤 그 자리로 옮긴다.
-// 몇 GB 짜리 결과도 복사하지 않는다.
-async function claimAndMove(tempPath, finalPath) {
-  await (await fs.promises.open(finalPath, 'wx')).close();
+// 허락받은 파일을 옆으로 옮긴다. 옮기고 보니 다른 파일이면 되돌려 놓고 EEXIST.
+async function setAside(finalPath, replace) {
+  const { dir, name, ext } = path.parse(finalPath);
+  const aside = path.join(dir, `${name}.ssakssak-old-${randomBytes(6).toString('hex')}${ext}`);
   try {
-    if ((await fs.promises.lstat(finalPath)).size !== 0) throw targetExistsError(finalPath);
-    await fs.promises.rename(tempPath, finalPath);
+    await fs.promises.rename(finalPath, aside);
   } catch (error) {
-    // 내가 만든 빈 파일만 치운다.
-    const st = await fs.promises.lstat(finalPath).catch(() => null);
-    if (st?.isFile() && st.size === 0) await fs.promises.unlink(finalPath).catch(() => {});
+    if (error.code === 'ENOENT') return null; // 그새 지워졌다 → 새 파일로 저장
     throw error;
   }
+  // FAT 계열은 이름을 바꾸면 파일 번호도 바뀌므로 크기와 수정 시각으로 비교한다.
+  // 번호는 옮기기 직전에 이미 비교했다.
+  const stamp = (identity) => identity?.split(':').slice(2).join(':');
+  let moved = null;
+  try { moved = fileIdentity(aside); } catch { /* 폴더 · 링크로 바뀌었다 */ }
+  if (stamp(moved) === stamp(replace)) return aside;
+  await putBack(aside, finalPath);
+  throw targetExistsError(finalPath);
+}
+
+// 원래 이름이 비어 있을 때만 되돌린다. 실패하면 비켜 둔 파일을 지우지 않고 위치를 알린다.
+// 그 이름을 다른 파일이 차지한 경우에는 EEXIST 를 유지해 결과를 다른 이름으로 저장하게 한다.
+async function putBack(aside, finalPath) {
+  try {
+    await placeExclusive(aside, finalPath, () => false);
+  } catch (error) {
+    throw Object.assign(
+      new Error(`이전 파일을 원래 이름으로 되돌리지 못했습니다. 이 파일에 그대로 있습니다: ${aside}`, { cause: error }),
+      { code: error.code === 'EEXIST' ? 'EEXIST' : undefined },
+    );
+  }
+  await fs.promises.unlink(aside).catch(() => {});
 }
 
 /**
@@ -200,6 +320,18 @@ function writeFileAtomic(finalPath, data, options, commitOptions) {
 /** 충돌하면 다른 이름으로 저장하고 실제 경로를 돌려준다. */
 function writeOutput(target, data, options) {
   return writeTemp(target.path, data, options, (temp) => commitOutput(temp, target));
+}
+
+/** 마커 파일은 원본과 같은 폴더의, 원본이 아닌 .xmp 파일로만 저장한다. */
+function assertSidecarTarget(source, target) {
+  const sameFolder = pathKey(path.dirname(canonicalExistingPath(source))) ===
+    pathKey(path.dirname(canonicalOutputPath(target)));
+  if (!sameFolder || path.extname(target).toLowerCase() !== '.xmp') {
+    throw new Error('마커 파일은 원본 영상과 같은 폴더의 .xmp 파일로만 저장할 수 있습니다');
+  }
+  if (isSameFile(source, target)) {
+    throw new Error('마커 파일 이름이 원본 영상과 같은 파일을 가리켜 저장하지 않았습니다');
+  }
 }
 
 function recordGeneratedPath(value) {
@@ -505,6 +637,10 @@ module.exports = {
   isPathContained,
   createTempPath,
   fileIdentity,
+  isSameFile,
+  assertNotSource,
+  approvedReplacement,
+  assertSidecarTarget,
   commitTempFile,
   commitOutput,
   writeFileAtomic,

@@ -47,9 +47,10 @@ test('바이너리 설치: 목록에 있는 이름만 바꾸고 다른 파일은
     }],
   }));
   const quote = (value) => (value.startsWith('-') ? value : `'${value}'`);
+  let prelude = ''; // 스크립트보다 먼저 실행할 PowerShell
   const run = (...args) => promisify(execFile)('pwsh', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-    `$PSStyle.OutputRendering = 'PlainText'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; & ${[`'${script}'`, ...args.map(quote)].join(' ')}`,
+    `${prelude} $PSStyle.OutputRendering = 'PlainText'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; & ${[`'${script}'`, ...args.map(quote)].join(' ')}`,
   ]);
   const fails = (pattern, ...args) => assert.rejects(run(...args), (error) => {
     // PowerShell 은 오류 글을 창 너비에 맞춰 접으므로 공백과 테두리를 빼고 비교한다.
@@ -81,10 +82,28 @@ test('바이너리 설치: 목록에 있는 이름만 바꾸고 다른 파일은
   assert.equal(fs.readFileSync(inBin('tool.exe'), 'utf8'), 'tool v1');
   writeLock();
 
+  // 배치하기 직전에 다른 프로그램이 같은 이름의 파일을 만들면: 그 파일도, 옮겨 둔 이전 파일도 지우지 않는다.
+  const backups = path.join(work, 'resources', 'bin-backup');
+  const intrude = (name) => `$global:done = $false; function Move-Item { param($LiteralPath, $Destination)
+    if ($Destination -eq '${inBin(name)}' -and -not $global:done) { $global:done = $true; Set-Content -NoNewline -LiteralPath $Destination 'another tool' }
+    Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination };`;
+  prelude = intrude('tool.dll'); // 원래 없던 이름. 먼저 배치한 tool.exe 는 이전 파일로 되돌린다
+  await fails(/자동으로되돌리지못했습니다.*현재파일:.*tool\.dll/);
+  assert.deepEqual(snapshot(), ['.gitkeep=', 'LICENSE.txt=license\r\n', 'tool.dll=another tool', 'tool.exe=tool v1']);
+  fs.rmSync(inBin('tool.dll'));
+  fs.rmSync(backups, { recursive: true });
+
+  prelude = intrude('tool.exe'); // 이전 파일을 백업으로 옮긴 자리
+  await fails(/현재파일:.*tool\.exe.*이전파일\(백업\):.*bin-backup.*tool\.exe/);
+  assert.deepEqual(snapshot(), ['.gitkeep=', 'LICENSE.txt=license\r\n', 'tool.exe=another tool']);
+  assert.equal(fs.readFileSync(path.join(backups, fs.readdirSync(backups)[0], 'tool.exe'), 'utf8'), 'tool v1');
+  prelude = '';
+  fs.writeFileSync(inBin('tool.exe'), 'tool v1');
+  fs.rmSync(backups, { recursive: true });
+
   // 정상 설치: 목록의 파일만 꺼내고, 바뀐 파일의 이전 내용은 백업에 남는다.
   await run();
   assert.deepEqual(snapshot(), ['.gitkeep=', 'LICENSE.txt=license\r\n', 'tool.dll=dll v2', 'tool.exe=tool v2']);
-  const backups = path.join(work, 'resources', 'bin-backup');
   const [stamp] = fs.readdirSync(backups);
   assert.deepEqual(fs.readdirSync(path.join(backups, stamp)), ['tool.exe']);
   assert.equal(fs.readFileSync(path.join(backups, stamp, 'tool.exe'), 'utf8'), 'tool v1');

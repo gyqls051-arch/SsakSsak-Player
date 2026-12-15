@@ -56,6 +56,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const [failure, setFailure] = useState<FailureInfo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const [result, setResult] = useState<{ path: string; renamed: boolean } | null>(null);
   const [startedAt, setStartedAt] = useState<number>(0);
 
@@ -109,7 +110,10 @@ export default function TranscodeModal({ open, onClose }: Props) {
 
   useEffect(() => {
     if (phase !== 'running') return;
-    return window.offcut.transcode.onProgress((data) => setProgress(data));
+    return window.offcut.transcode.onProgress((data) => {
+      setProgress(data);
+      if (data.committing) setCommitting(true);
+    });
   }, [phase]);
 
   const outputPath = useMemo(() => joinPath(outputDir, outputName), [outputDir, outputName]);
@@ -140,6 +144,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
     setFailure(null);
     setNotice(null);
     setCancelling(false);
+    setCommitting(false);
     setProgress({ jobId: '', seconds: 0, ratio: 0 });
     setPhase('running');
     setStartedAt(Date.now());
@@ -174,7 +179,11 @@ export default function TranscodeModal({ open, onClose }: Props) {
     });
     if (!ok) return;
     setCancelling(true);
-    await window.offcut.transcode.cancel();
+    // 묻는 사이 저장 단계에 들어갔으면 취소되지 않는다. 중단하는 것처럼 보이지 않게 되돌린다.
+    if (!(await window.offcut.transcode.cancel())) {
+      setCancelling(false);
+      setCommitting(true);
+    }
   }, []);
 
   const handleClose = useCallback(() => {
@@ -324,7 +333,9 @@ export default function TranscodeModal({ open, onClose }: Props) {
                       {formatTime(progress.seconds)} / {formatTime(duration)}
                     </span>
                     <span>
-                      {cancelling
+                      {committing
+                        ? '파일 저장 중…'
+                        : cancelling
                         ? '중단하는 중…'
                         : eta !== null
                           ? `남은 시간 ${formatTime(eta)}`
@@ -390,7 +401,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
           {phase === 'running' && (
             <button
               onClick={handleCancel}
-              disabled={cancelling}
+              disabled={cancelling || committing}
               className="dialog-btn dialog-btn-danger disabled:opacity-40"
             >
               변환 중단

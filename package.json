@@ -126,6 +126,7 @@
     },
     "nsis": {
       "oneClick": false,
+      "include": "build/installer.nsh",
       "allowToChangeInstallationDirectory": true,
       "artifactName": "SsakSsak-Player-Setup.${ext}",
       "installerIcon": "resources/brand/app.ico",
