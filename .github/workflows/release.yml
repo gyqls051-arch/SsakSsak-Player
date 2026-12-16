@@ -85,5 +85,5 @@ jobs:
             $notes = "**게시하지 마세요.** 번들된 mpv(GPLv3+) · FFmpeg(LGPLv3)의 완전한 대응 소스가 아직 확보되지 않았습니다. THIRD_PARTY_LICENSES.md 의 '오너 결정 항목'을 먼저 끝내세요."
             Write-Output "::warning::Corresponding source is incomplete - do not publish this draft"
           }
-          gh release create $env:RELEASE_TAG @assets --draft --verify-tag --title "싹싹김치 플레이어 $env:RELEASE_TAG" --notes $notes --generate-notes
+          gh release create $env:RELEASE_TAG @assets --draft --verify-tag --title "싹싹플레이어 $env:RELEASE_TAG" --notes $notes --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'draft release creation failed' }

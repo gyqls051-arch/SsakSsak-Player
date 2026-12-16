@@ -65,6 +65,16 @@ test('제거 목록: 포장한 파일을 하나씩 지우고, 폴더는 안쪽�
 test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 정의 제거를 쓴다', () => {
   const { build } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(build.nsis.include, 'build/installer.nsh');
+  // productName · appId · artifactName 은 설정 폴더와 설치 경로 유지를 위해 그대로 둔다.
+  assert.equal(build.productName, PRODUCT);
+  assert.equal(build.appId, 'com.ssaksaak.player');
+  assert.equal(build.nsis.artifactName, 'SsakSsak-Player-Setup.${ext}');
+  // 사용자에게 보이는 바로가기 · 프로그램 목록 이름은 싹싹플레이어를 쓴다.
+  assert.equal(build.nsis.shortcutName, '싹싹플레이어');
+  assert.equal(build.nsis.uninstallDisplayName, '싹싹플레이어 ${version}');
+  const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
+  assert.match(nsh, /!macro customHeader[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"/);
+  assert.match(nsh, /!macro customInstall[\s\S]*\$DESKTOP\\싹싹김치 플레이어\.lnk[\s\S]*\$SMPROGRAMS\\싹싹김치 플레이어\.lnk/);
   const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
   // 이 매크로가 있으면 기본 동작(RMDir /r $INSTDIR)은 !else 쪽이라 컴파일되지 않는다.
   assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
@@ -100,7 +110,9 @@ Var updated
   StrCmp $updated "1" \`\${_t}\` \`\${_f}\`
 !macroend
 !define isUpdated \`"" isUpdated ""\`
+!define VERSION "0.3.1"
 !include "${path.join(root, 'build', 'installer.nsh')}"
+!insertmacro customHeader
 Section
   ReadEnvStr $updated SSAK_TEST_UPDATED
   !insertmacro customRemoveFiles

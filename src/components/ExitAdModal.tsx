@@ -45,7 +45,7 @@ export default function ExitAdModal({ promptId, working, switched, onClose }: Pr
       >
         <div className="dialog-head">
           <h2 id="exit-title" className="dialog-title">
-            {working ? '작업을 중단하고 종료할까요?' : '싹싹김치 플레이어를 종료할까요?'}
+            {working ? '작업을 중단하고 종료할까요?' : '싹싹플레이어를 종료할까요?'}
           </h2>
         </div>
         <div className="dialog-body space-y-3">
