@@ -15,7 +15,6 @@
 
 ### 배포 품질
 - **코드 서명** — Windows SmartScreen 경고 제거 (EV 인증서 or Azure Trusted Signing)
-- **자동 업데이트** — electron-updater 통합 완료, 서명된 설치본에서만 켜짐 (코드 서명 후 활성화)
 - ~~**LGPL ffmpeg 빌드 전환**~~ — ✅ v0.3.0에서 완료 (BtbN lgpl 빌드 + HW 인코더 폴백)
 
 ### 기능

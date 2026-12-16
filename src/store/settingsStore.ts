@@ -3,6 +3,9 @@ import { create } from 'zustand';
 const SECRET_KEY = 'offcut.player.secret';
 const CAPFMT_KEY = 'offcut.player.captureFormat';
 const PLAYMODE_KEY = 'offcut.player.playMode';
+const VOLUME_KEY = 'offcut.player.volume';
+const SPEED_KEY = 'offcut.player.speed';
+const MUTED_KEY = 'offcut.player.muted';
 
 export type CaptureFormat = 'png' | 'jpg';
 
@@ -35,6 +38,26 @@ function loadPlayMode(): PlayMode {
   }
 }
 
+function loadNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return fallback;
+    return Math.max(min, Math.min(max, value));
+  } catch {
+    return fallback;
+  }
+}
+
+function loadBoolean(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function persist(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
@@ -54,6 +77,13 @@ interface SettingsState {
   /** 재생 종료 시 동작 (4단 순환 토글). */
   playMode: PlayMode;
   cyclePlayMode: () => void;
+  /** 다음에 여는 영상에도 적용할 재생 설정. */
+  volume: number;
+  speed: number;
+  muted: boolean;
+  setVolume: (v: number) => void;
+  setSpeed: (v: number) => void;
+  setMuted: (v: boolean) => void;
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -76,5 +106,25 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const next = PLAY_MODES[(PLAY_MODES.indexOf(s.playMode) + 1) % PLAY_MODES.length];
       persist(PLAYMODE_KEY, next);
       return { playMode: next };
+    }),
+  volume: loadNumber(VOLUME_KEY, 100, 0, 150),
+  speed: loadNumber(SPEED_KEY, 1, 0.25, 4),
+  muted: loadBoolean(MUTED_KEY),
+  setVolume: (v) =>
+    set(() => {
+      const next = Math.max(0, Math.min(150, Number.isFinite(v) ? v : 100));
+      persist(VOLUME_KEY, String(next));
+      return { volume: next };
+    }),
+  setSpeed: (v) =>
+    set(() => {
+      const next = Math.max(0.25, Math.min(4, Number.isFinite(v) ? v : 1));
+      persist(SPEED_KEY, String(next));
+      return { speed: next };
+    }),
+  setMuted: (v) =>
+    set(() => {
+      persist(MUTED_KEY, v ? '1' : '0');
+      return { muted: !!v };
     }),
 }));

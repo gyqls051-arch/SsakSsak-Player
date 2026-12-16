@@ -1,4 +1,5 @@
-const { app, ipcMain, dialog, shell, protocol, Menu, clipboard, nativeImage, net } = require('electron');
+const { app, ipcMain, dialog, shell, protocol, Menu, clipboard, nativeImage, net, ClipboardItem } = require('electron');
+const { Blob } = require('node:buffer');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -8,8 +9,18 @@ const state = require('./state.js');
 const { runFfprobe } = require('./ffprobe.js');
 const { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
 const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
-const { RELEASES_URL, createExternalOpener } = require('./external-url.js');
-const { checkLatestRelease } = require('./update-check.js');
+const { createExternalOpener } = require('./external-url.js');
+const { RELEASE_PAGE_URL, checkForUpdate } = require('./update-check.js');
+const {
+  clearUpdateSuppression,
+  loadUpdatePrefs,
+  setAutoCheckEnabled,
+  shouldAutoCheck,
+  shouldShowUpdateAlert,
+  skipUpdateVersion,
+  snoozeUpdateAlerts,
+} = require('./update-prefs.js');
+const { mediaIdentity } = require('./media-identity.js');
 const {
   resolveBinary,
   getCaptureDir,
@@ -159,11 +170,43 @@ function assertTrustedIpcEvent(event) {
   if (pathKey(actual) !== pathKey(expected)) throw new Error('허용되지 않은 production 문서입니다');
 }
 
+// node-mpv 는 mpv 의 거절을 Error 가 아닌 문자열·일반 객체({errcode, verbose, …})로
+// 돌려준다. 그대로 던지면 IPC 경계를 넘으며 '[object Object]' 만 남아 원인을 알 수
+// 없으므로, 렌더러로 보내기 전에 반드시 실제 Error 로 바꾼다.
+function asError(cause) {
+  if (cause instanceof Error) return cause;
+  if (typeof cause === 'string' && cause) return new Error(cause);
+  if (cause && typeof cause === 'object') {
+    const parts = [];
+    for (const key of ['errmessage', 'message', 'verbose']) {
+      const value = cause[key];
+      if (typeof value === 'string' && value) {
+        parts.push(value);
+        break;
+      }
+    }
+    if (typeof cause.method === 'string' && cause.method) parts.push(`(${cause.method})`);
+    if (parts.length) return new Error(parts.join(' '));
+    try {
+      return new Error(JSON.stringify(cause));
+    } catch {
+      return new Error('알 수 없는 오류 객체');
+    }
+  }
+  return new Error(String(cause || '알 수 없는 오류'));
+}
+
 function secureHandle(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
     assertTrustedIpcEvent(event);
     if (state.isQuitting) throw new Error('앱 종료 중에는 새 작업을 시작할 수 없습니다');
-    return trackOperation(Promise.resolve().then(() => handler(event, ...args)));
+    return trackOperation(
+      Promise.resolve()
+        .then(() => handler(event, ...args))
+        .catch((cause) => {
+          throw asError(cause);
+        }),
+    );
   });
 }
 
@@ -359,6 +402,13 @@ function registerIpc() {
     if (result.canceled || result.filePaths.length === 0) return null;
     const folder = result.filePaths[0];
     return { folder, files: listVideoFiles(folder) };
+  });
+
+  secureHandle('playlist:reopen', async (_evt, folder) => {
+    if (typeof folder !== 'string' || folder.length > 4096) throw new Error('폴더 경로가 올바르지 않습니다');
+    const canonical = canonicalExistingPath(folder);
+    if (!fs.statSync(canonical).isDirectory()) throw new Error('폴더가 아닙니다');
+    return { folder: canonical, files: listVideoFiles(canonical) };
   });
 
   secureHandle('dialog:chooseDirectory', async (_evt, defaultPath) => {
@@ -593,6 +643,12 @@ function registerIpc() {
     let outPath;
     const tempPath = createTempPath(preferredPath);
     try {
+      // mpv 는 쓰기 실패를 'error running command' 처럼 원인 없이만 알려 준다.
+      // 같은 위치에 직접 써 보고 EACCES·ENOSPC 같은 실제 원인을 먼저 얻는다.
+      const probe = await fs.promises.open(tempPath, 'w').catch((error) => error);
+      if (probe instanceof Error) throw probe;
+      await probe.close();
+      await fs.promises.unlink(tempPath);
       await m.screenshotToFile(tempPath);
       outPath = await commitOutput(tempPath, { path: preferredPath, replace: null });
     } catch (error) {
@@ -600,8 +656,29 @@ function registerIpc() {
       throw error;
     }
     recordGeneratedPath(outPath);
-    return { path: outPath, videoPath: inputPath, time: timePos, frame };
+    const videoId = await mediaIdentity(inputPath);
+    return { path: outPath, videoPath: inputPath, videoId, time: timePos, frame };
   });
+
+  // Electron 45 replaced the old synchronous clipboard.writeImage with the
+  // async W3C-style clipboard.write([ClipboardItem]). Keep the legacy path for
+  // older runtimes, but prefer the MIME-based API when it is present.
+  async function writeClipboardImage(img) {
+    const png = img.toPNG();
+    if (!png || png.length === 0) throw new Error('클립보드 이미지 생성 실패');
+    if (typeof clipboard.write === 'function' && typeof ClipboardItem === 'function') {
+      const item = new ClipboardItem({
+        'image/png': new Blob([png], { type: 'image/png' }),
+      });
+      await clipboard.write([item]);
+      return;
+    }
+    if (typeof clipboard.writeImage === 'function') {
+      clipboard.writeImage(img);
+      return;
+    }
+    throw new Error('이 Electron 버전에서 이미지 클립보드를 지원하지 않습니다');
+  }
 
   // Copy the current frame straight to the OS clipboard (no disk file kept).
   secureHandle('capture:copyCurrent', async () => {
@@ -612,11 +689,26 @@ function registerIpc() {
       await m.screenshotToFile(tmp);
       const img = nativeImage.createFromPath(tmp);
       if (img.isEmpty()) throw new Error('클립보드 이미지 생성 실패');
-      clipboard.writeImage(img);
+      await writeClipboardImage(img);
     } finally {
       fs.promises.unlink(tmp).catch(() => {});
     }
     return { ok: true };
+  });
+
+  secureHandle('capture:readDataUrl', async (_evt, p) => {
+    const canonical = canonicalExistingPath(p);
+    if (!isPathInsideCaptureDir(canonical)) throw new Error('허용되지 않은 경로입니다');
+    const stat = await fs.promises.stat(canonical);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_CAPTURE_IMAGE_BYTES) {
+      throw new Error('이미지를 읽을 수 없습니다');
+    }
+    const data = await fs.promises.readFile(canonical);
+    const isPng = data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const isJpeg = data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+    if (!isPng && !isJpeg) throw new Error('PNG/JPG 캡처만 읽을 수 있습니다');
+    const mime = isPng ? 'image/png' : 'image/jpeg';
+    return `data:${mime};base64,${data.toString('base64')}`;
   });
 
   // Copy an existing capture PNG/JPG to the clipboard.
@@ -625,7 +717,7 @@ function registerIpc() {
     if (!isPathInsideCaptureDir(canonical)) throw new Error('허용되지 않은 경로입니다');
     const img = nativeImage.createFromPath(canonical);
     if (img.isEmpty()) throw new Error('이미지를 읽을 수 없습니다');
-    clipboard.writeImage(img);
+    await writeClipboardImage(img);
     return { ok: true };
   });
 
@@ -633,8 +725,8 @@ function registerIpc() {
   // apps (Premiere, Photoshop, Explorer, chat windows, …).
   secureHandle('capture:startDrag', (evt, p) => {
     let canonical;
-    try { canonical = canonicalExistingPath(p); } catch { return; }
-    if (!isPathInsideCaptureDir(canonical)) return;
+    try { canonical = canonicalExistingPath(p); } catch { throw new Error('캡처 파일을 찾을 수 없습니다'); }
+    if (!isPathInsideCaptureDir(canonical)) throw new Error('허용되지 않은 경로입니다');
     let icon = nativeImage.createFromPath(canonical);
     if (icon.isEmpty()) {
       // startDrag requires a non-empty icon; fall back to a 1px transparent one.
@@ -914,16 +1006,41 @@ function registerIpc() {
   });
   secureHandle('shell:openExternal', (_evt, value) => openExternalUrl(value));
 
-  // ---------- Updates (수동 확인) ----------
-  secureHandle('updates:info', () => ({
-    version: app.getVersion(),
-    autoUpdate: state.autoUpdateEnabled,
-  }));
-  secureHandle('updates:check', () => checkLatestRelease({
+  // ---------- Updates ----------
+  const updatePrefsPath = () => path.join(app.getPath('userData'), 'update-alert-prefs.json');
+  const fetchUpdate = () => checkForUpdate({
     currentVersion: app.getVersion(),
     fetchImpl: (url, init) => net.fetch(url, init),
+  });
+  secureHandle('updates:info', () => ({
+    version: app.getVersion(),
+    autoUpdate: false,
+    prefs: loadUpdatePrefs(updatePrefsPath()),
   }));
-  secureHandle('updates:openReleases', () => openExternalUrl(RELEASES_URL));
+  secureHandle('updates:check', async () => {
+    const result = await fetchUpdate();
+    return {
+      result,
+      show: shouldShowUpdateAlert(result, loadUpdatePrefs(updatePrefsPath()), { manual: true }),
+      prefs: loadUpdatePrefs(updatePrefsPath()),
+    };
+  });
+  secureHandle('updates:autoCheck', async () => {
+    const prefs = loadUpdatePrefs(updatePrefsPath());
+    if (!shouldAutoCheck(prefs)) return { checked: false, result: null, show: false, prefs };
+    const result = await fetchUpdate();
+    return {
+      checked: true,
+      result,
+      show: shouldShowUpdateAlert(result, prefs, { manual: false }),
+      prefs,
+    };
+  });
+  secureHandle('updates:setAutoCheck', (_evt, enabled) => setAutoCheckEnabled(updatePrefsPath(), enabled === true));
+  secureHandle('updates:snooze', (_evt, days) => snoozeUpdateAlerts(updatePrefsPath(), days == null ? undefined : Number(days)));
+  secureHandle('updates:skipVersion', (_evt, version) => skipUpdateVersion(updatePrefsPath(), version));
+  secureHandle('updates:clearSuppression', () => clearUpdateSuppression(updatePrefsPath()));
+  secureHandle('updates:openReleases', () => openExternalUrl(RELEASE_PAGE_URL));
 
   // ---------- App lifecycle ----------
   // 종료 팝업의 상태 전이는 quit-prompt.js 가 맡는다.

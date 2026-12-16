@@ -30,6 +30,7 @@ interface PlayerState extends MpvStatus {
 export const usePlayerStore = create<PlayerState>((set) => ({
   loadId: 0,
   filename: null,
+  videoId: null,
   duration: 0,
   position: 0,
   paused: true,

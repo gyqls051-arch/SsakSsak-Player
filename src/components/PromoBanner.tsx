@@ -15,8 +15,8 @@ export default function PromoBanner({ banner, rounded = 'rounded-md' }: Props) {
       <img
         src={banner.image}
         alt="광고: OFFCUT 사이트 열기"
-        width={600}
-        height={500}
+        width={banner.width}
+        height={banner.height}
         draggable={false}
         className="block w-full h-auto"
       />

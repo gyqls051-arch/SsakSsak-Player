@@ -1,9 +1,11 @@
 import { create } from 'zustand';
+import { mediaKeyOf } from '../utils/mediaIdentity';
 
 export interface Capture {
   id: string;
   /** Absolute path of the video this frame was captured from (scoping). */
   videoPath: string;
+  videoId: string | null;
   path: string;
   time: number;
   frame: number | null;
@@ -18,7 +20,9 @@ function load(): Capture[] {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr)
-      ? arr.filter((c) => c && typeof c.path === 'string' && typeof c.videoPath === 'string')
+      ? arr
+          .filter((c) => c && typeof c.path === 'string' && typeof c.videoPath === 'string')
+          .map((c) => ({ ...c, videoId: typeof c.videoId === 'string' ? c.videoId : null }))
       : [];
   } catch {
     return [];
@@ -38,7 +42,9 @@ interface CaptureState {
   add: (c: Omit<Capture, 'id' | 'createdAt'>) => void;
   remove: (id: string) => void;
   /** Clear all captures belonging to one video. */
-  clearVideo: (videoPath: string) => void;
+  clearVideo: (mediaKey: string) => void;
+  claimLegacyVideo: (videoPath: string, videoId: string) => number;
+  relinkVideo: (videoPath: string, fromVideoId: string, toVideoId: string) => number;
 }
 
 function uid(): string {
@@ -46,14 +52,20 @@ function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export const useCaptureStore = create<CaptureState>((set) => ({
+function sortCaptures(captures: Capture[]): Capture[] {
+  return [...captures].sort((a, b) => {
+    const ka = mediaKeyOf(a);
+    const kb = mediaKeyOf(b);
+    if (ka !== kb) return ka.localeCompare(kb);
+    return a.time - b.time;
+  });
+}
+
+export const useCaptureStore = create<CaptureState>((set, get) => ({
   captures: load(),
   add: (c) =>
     set((s) => {
-      const next = [...s.captures, { ...c, id: uid(), createdAt: Date.now() }].sort((a, b) => {
-        if (a.videoPath !== b.videoPath) return a.videoPath.localeCompare(b.videoPath);
-        return a.time - b.time;
-      });
+      const next = sortCaptures([...s.captures, { ...c, id: uid(), createdAt: Date.now() }]);
       persist(next);
       return { captures: next };
     }),
@@ -63,10 +75,40 @@ export const useCaptureStore = create<CaptureState>((set) => ({
       persist(next);
       return { captures: next };
     }),
-  clearVideo: (videoPath) =>
+  clearVideo: (mediaKey) =>
     set((s) => {
-      const next = s.captures.filter((c) => c.videoPath !== videoPath);
+      const next = s.captures.filter((c) => mediaKeyOf(c) !== mediaKey);
       persist(next);
       return { captures: next };
     }),
+  claimLegacyVideo: (videoPath, videoId) => {
+    const count = get().captures.filter(
+      (c) => c.videoPath === videoPath && c.videoId == null,
+    ).length;
+    if (!count) return 0;
+    set((s) => {
+      const next = sortCaptures(
+        s.captures.map((c) =>
+          c.videoPath === videoPath && c.videoId == null ? { ...c, videoId } : c,
+        ),
+      );
+      persist(next);
+      return { captures: next };
+    });
+    return count;
+  },
+  relinkVideo: (videoPath, fromVideoId, toVideoId) => {
+    const count = get().captures.filter((c) => c.videoId === fromVideoId).length;
+    if (!count) return 0;
+    set((s) => {
+      const next = sortCaptures(
+        s.captures.map((c) =>
+          c.videoId === fromVideoId ? { ...c, videoPath, videoId: toVideoId } : c,
+        ),
+      );
+      persist(next);
+      return { captures: next };
+    });
+    return count;
+  },
 }));

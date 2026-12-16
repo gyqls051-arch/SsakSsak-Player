@@ -1,6 +1,4 @@
 const { app, BrowserWindow, protocol } = require('electron');
-let autoUpdater = null;
-try { ({ autoUpdater } = require('electron-updater')); } catch { /* dev env without dep */ }
 const state = require('./state.js');
 const { createMainWindow, warmupMpv, openFileInRenderer } = require('./windows.js');
 const { registerIpc, registerProtocols } = require('./ipc.js');
@@ -58,10 +56,6 @@ if (!gotLock) {
       if (state.isQuitting) return;
       void trackOperation(warmupMpv());
     }, 300);
-
-    void require('./update-policy')
-      .startUpdates({ app, updater: autoUpdater, repo: 'SsakSsak-Player' })
-      .then((enabled) => { state.autoUpdateEnabled = enabled; });
   });
 
   app.on('before-quit', (event) => {
