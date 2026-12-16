@@ -10,6 +10,7 @@ const { runFfprobe } = require('./ffprobe.js');
 const { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
 const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
+const { sendReport } = require('./report-link.js');
 const { RELEASE_PAGE_URL, checkForUpdate } = require('./update-check.js');
 const {
   clearUpdateSuppression,
@@ -1065,6 +1066,13 @@ function registerIpc() {
     openExternal: (href) => shell.openExternal(href),
   });
   secureHandle('shell:openExternal', (_evt, value) => openExternalUrl(value));
+  secureHandle('report:send', (_evt, request) => sendReport({
+    request,
+    version: app.getVersion(),
+    release: os.release(),
+    open: openExternalUrl,
+    copy: (text) => clipboard.writeText(text),
+  }));
 
   // ---------- Updates ----------
   const updatePrefsPath = () => path.join(app.getPath('userData'), 'update-alert-prefs.json');

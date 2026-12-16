@@ -1,6 +1,7 @@
 import { closeFailure, useDialogStore } from '../store/dialogStore';
 import { useModalFocus } from '../hooks/useModalFocus';
 import FailureDetail from './FailureDetail';
+import ReportButton from './ReportButton';
 
 interface Props {
   /** 종료 팝업이 떠 있는 동안에는 숨기고, 닫히면 이어서 보여 준다. */
@@ -40,6 +41,12 @@ export default function DialogHost({ suspended }: Props) {
               </div>
             </div>
             <div className="dialog-foot border-0 pt-0">
+              <ReportButton
+                key={`${failure.title}\n${failure.detail}`}
+                title={failure.title}
+                detail={failure.detail}
+                className="btn btn-text mr-auto"
+              />
               <button
                 data-autofocus={failure.retry ? undefined : true}
                 onClick={closeFailure}
