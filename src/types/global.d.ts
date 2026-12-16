@@ -265,6 +265,9 @@ declare global {
       openPath: (path: string) => Promise<string>;
       openExternal: (url: string) => Promise<boolean>;
     };
+    report: {
+      send: (request: { title?: string; detail?: string }) => Promise<'opened' | 'skipped' | 'copied' | 'failed'>;
+    };
     updates: {
       info: () => Promise<{ version: string; autoUpdate: boolean; prefs: UpdatePrefs }>;
       check: () => Promise<UpdateCheckResult>;

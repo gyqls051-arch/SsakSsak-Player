@@ -5,6 +5,7 @@ import { openCaptureFolder } from '../utils/captureFolder';
 import Choices from './Choices';
 import Dialog from './Dialog';
 import Icon from './Icon';
+import ReportButton from './ReportButton';
 import UpdateSection from './UpdateSection';
 
 interface Props {
@@ -87,6 +88,9 @@ export default function SettingsModal({ pinned, onTogglePin, onOpenHelp, onClose
           <Icon name="keyboard" size={18} />
           단축키 보기
         </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ReportButton className="btn btn-line" />
+        </div>
       </Section>
     </Dialog>
   );

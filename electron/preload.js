@@ -91,6 +91,9 @@ contextBridge.exposeInMainWorld('offcut', {
     openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   },
+  report: {
+    send: (request) => ipcRenderer.invoke('report:send', request),
+  },
   updates: {
     info: () => ipcRenderer.invoke('updates:info'),
     check: () => ipcRenderer.invoke('updates:check'),
