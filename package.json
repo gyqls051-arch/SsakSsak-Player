@@ -95,28 +95,6 @@
     ],
     "afterPack": "scripts/build-hooks.js",
     "afterAllArtifactBuild": "scripts/build-hooks.js",
-    "fileAssociations": [
-      {
-        "ext": [
-          "mp4",
-          "mkv",
-          "mov",
-          "avi",
-          "webm",
-          "m4v",
-          "wmv",
-          "flv",
-          "ts",
-          "mts",
-          "m2ts",
-          "mpg",
-          "mpeg"
-        ],
-        "name": "Video File",
-        "description": "동영상 파일",
-        "role": "Viewer"
-      }
-    ],
     "win": {
       "target": "nsis",
       "icon": "resources/brand/app.ico",
