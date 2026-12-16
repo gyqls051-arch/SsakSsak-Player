@@ -335,7 +335,7 @@ function createWindowQuitPrompt(win) {
       if (win.isDestroyed()) return true;
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning',
-        title: '싹싹김치 플레이어',
+        title: '싹싹플레이어',
         message: '작업을 중단하고 종료할까요?',
         detail: '영상을 내보내는 중입니다. 지금 종료하면 만들던 파일은 저장되지 않습니다.',
         buttons: ['계속 작업', '중단하고 종료'],
@@ -394,7 +394,7 @@ async function createMainWindow() {
     minWidth: 720,
     minHeight: 480,
     backgroundColor: CHROME.light.background,
-    title: '싹싹김치 플레이어',
+    title: '싹싹플레이어',
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: CHROME.light.symbolColor, height: TITLEBAR_HEIGHT },
     webPreferences: {

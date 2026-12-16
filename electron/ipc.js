@@ -123,7 +123,7 @@ async function askUser(options) {
   if (!state.mainWindow || state.mainWindow.isDestroyed()) return options.cancelId;
   const { response } = await dialog.showMessageBox(state.mainWindow, {
     type: 'question',
-    title: '싹싹김치 플레이어',
+    title: '싹싹플레이어',
     noLink: true,
     ...options,
   });

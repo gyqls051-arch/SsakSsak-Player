@@ -66,3 +66,23 @@
   !insertmacro ssakRemoveEmptyDirs
   ClearErrors
 !macroend
+
+# productName 은 기존 설치 폴더 · 설정 폴더 · 실행 파일 이름을 유지하기 위해 그대로 두고,
+# 설치/제거 화면에 보이는 이름만 새 이름(싹싹플레이어)으로 덮어쓴다.
+!macro customHeader
+  Name "싹싹플레이어" "싹싹플레이어"
+  BrandingText "싹싹플레이어 ${VERSION}"
+!macroend
+
+# 구버전(싹싹김치 플레이어)에서 올릴 때 새 이름(싹싹플레이어)과 바로가기가 두 개 남지 않게 정리한다.
+!macro customInstall
+  ${if} ${FileExists} "$DESKTOP\싹싹김치 플레이어.lnk"
+    WinShell::UninstShortcut "$DESKTOP\싹싹김치 플레이어.lnk"
+    Delete "$DESKTOP\싹싹김치 플레이어.lnk"
+  ${endif}
+  ${if} ${FileExists} "$SMPROGRAMS\싹싹김치 플레이어.lnk"
+    WinShell::UninstShortcut "$SMPROGRAMS\싹싹김치 플레이어.lnk"
+    Delete "$SMPROGRAMS\싹싹김치 플레이어.lnk"
+  ${endif}
+  System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+!macroend

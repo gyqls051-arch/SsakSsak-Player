@@ -3,7 +3,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "version": "0.3.1",
-  "description": "싹싹김치 플레이어",
+  "description": "싹싹플레이어",
   "author": "싹싹김치",
   "main": "electron/main.js",
   "scripts": {
@@ -143,7 +143,8 @@
         "ko_KR"
       ],
       "language": "1042",
-      "shortcutName": "싹싹김치 플레이어"
+      "shortcutName": "싹싹플레이어",
+      "uninstallDisplayName": "싹싹플레이어 ${version}"
     },
     "publish": {
       "provider": "github",

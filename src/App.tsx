@@ -1109,7 +1109,7 @@ export default function App() {
             noticeShown ? 'invisible' : ''
           }`}
         >
-          싹싹김치 플레이어
+          싹싹플레이어
         </span>
         <div
           className={`flex min-w-0 flex-1 px-2 text-[15px] min-[1000px]:justify-center min-[1000px]:px-4 ${

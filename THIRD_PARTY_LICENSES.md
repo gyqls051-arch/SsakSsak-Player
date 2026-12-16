@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-싹싹김치 플레이어의 인스톨러 배포물에는 아래 제3자 소프트웨어가 포함됩니다.
+싹싹플레이어의 인스톨러 배포물에는 아래 제3자 소프트웨어가 포함됩니다.
 본 앱의 소스 코드에는 [싹싹김치 프리웨어 라이선스](LICENSE)가 적용되며, 아래 컴포넌트들은 각자의 라이선스 조건에 따릅니다.
 번들 바이너리의 버전 · 주소 · SHA-256 은 각 버전 태그의 `scripts/binaries.lock.json` 에 고정되어 있고, 빌드할 때마다 검증합니다
 (v0.3.1: https://github.com/gyqls051-arch/SsakSsak-Player/blob/v0.3.1/scripts/binaries.lock.json).
