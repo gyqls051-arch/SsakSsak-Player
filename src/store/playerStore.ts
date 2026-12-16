@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
+import { currentMedia } from '../utils/mediaIdentity';
 
 export interface Chapter {
   title: string;
@@ -27,10 +29,15 @@ interface PlayerState extends MpvStatus {
   clearAB: () => void;
 }
 
+const selectMedia = (s: PlayerState) => currentMedia(s);
+/** 지금 열린 영상. 값이 같으면 같은 객체처럼 다뤄 다시 그리지 않는다. */
+export const useCurrentMedia = () => usePlayerStore(useShallow(selectMedia));
+
 export const usePlayerStore = create<PlayerState>((set) => ({
   loadId: 0,
   filename: null,
   videoId: null,
+  videoStamp: null,
   duration: 0,
   position: 0,
   paused: true,

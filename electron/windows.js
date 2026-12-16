@@ -352,6 +352,7 @@ async function createMainWindow() {
     state.navigationGeneration += 1;
     state.approvedOutputPaths.clear();
     state.approvedOutputDirs.clear();
+    state.approvedSubtitles.clear();
     state.generatedPaths.clear();
     state.quitPrompt?.reset(); // 새로 로드된 화면에는 이전 팝업이 없다
   });

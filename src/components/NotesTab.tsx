@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { askConfirm } from '../store/dialogStore';
 import { useNotesStore } from '../store/notesStore';
-import { usePlayerStore } from '../store/playerStore';
+import { useCurrentMedia, usePlayerStore } from '../store/playerStore';
 import { formatTime } from '../utils/format';
-import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
+import { matchesMedia } from '../utils/mediaIdentity';
 
 export type NoteExportFormat = 'txt' | 'xmp' | 'csv' | 'srt';
 
@@ -14,15 +14,14 @@ interface Props {
 
 export default function NotesTab({ onAddNote, onExportNotes }: Props) {
   const filename = usePlayerStore((s) => s.filename);
-  const videoId = usePlayerStore((s) => s.videoId);
-  const mediaKey = currentMediaKey(videoId, filename);
+  const media = useCurrentMedia();
   const allNotes = useNotesStore((s) => s.notes);
   const lastAddedId = useNotesStore((s) => s.lastAddedId);
   const update = useNotesStore((s) => s.update);
   const remove = useNotesStore((s) => s.remove);
   const clearVideo = useNotesStore((s) => s.clearVideo);
 
-  const notes = mediaKey ? allNotes.filter((n) => matchesMedia(n, mediaKey)) : [];
+  const notes = media ? allNotes.filter((n) => matchesMedia(n, media)) : [];
 
   // Focus the editor of a freshly added note.
   useEffect(() => {
@@ -133,13 +132,13 @@ export default function NotesTab({ onAddNote, onExportNotes }: Props) {
             <span className="text-white/40">{notes.length} 개</span>
             <button
               onClick={async () => {
-                if (!mediaKey) return;
+                if (!media) return;
                 const ok = await askConfirm({
                   title: `이 영상의 메모 ${notes.length}개를 모두 삭제할까요?`,
                   body: '삭제한 메모는 되돌릴 수 없어요. 필요하면 먼저 텍스트로 내보내 주세요.',
                   confirmLabel: '모두 삭제하기',
                 });
-                if (ok) clearVideo(mediaKey);
+                if (ok) clearVideo(media);
               }}
               className="text-white/40 hover:text-white"
             >

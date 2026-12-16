@@ -118,7 +118,7 @@ async function saveXmpMarkers({ resolveSource, content, identify, uniquePath, as
     try {
       return await write(target.path, content, { replace: target.replace });
     } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
+      if (error?.code !== 'EEXIST' || error.backup) throw error;
     }
   }
   throw new Error('저장할 위치의 파일이 계속 바뀌어 마커를 저장하지 못했습니다');

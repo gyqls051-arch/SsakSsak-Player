@@ -1,114 +1,32 @@
 import { create } from 'zustand';
-import { mediaKeyOf } from '../utils/mediaIdentity';
+import { loadRecords, recordActions, sortRecords, storable, uid, type MediaRecord, type RecordActions } from './mediaRecords';
+import { useSettingsStore } from './settingsStore';
+import { saveJson } from './storageStore';
 
-export interface Capture {
-  id: string;
-  /** Absolute path of the video this frame was captured from (scoping). */
-  videoPath: string;
-  videoId: string | null;
+export interface Capture extends MediaRecord {
+  /** 저장된 캡처 이미지의 경로. */
   path: string;
-  time: number;
   frame: number | null;
-  createdAt: number;
 }
 
 const KEY = 'offcut.player.captures';
 
-function load(): Capture[] {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr)
-      ? arr
-          .filter((c) => c && typeof c.path === 'string' && typeof c.videoPath === 'string')
-          .map((c) => ({ ...c, videoId: typeof c.videoId === 'string' ? c.videoId : null }))
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function persist(caps: Capture[]) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(caps));
-  } catch {
-    /* storage unavailable — keep in-memory only */
-  }
-}
-
-interface CaptureState {
+interface CaptureState extends RecordActions {
   captures: Capture[];
-  add: (c: Omit<Capture, 'id' | 'createdAt'>) => void;
-  remove: (id: string) => void;
-  /** Clear all captures belonging to one video. */
-  clearVideo: (mediaKey: string) => void;
-  claimLegacyVideo: (videoPath: string, videoId: string) => number;
-  relinkVideo: (videoPath: string, fromVideoId: string, toVideoId: string) => number;
+  add: (c: Omit<Capture, 'id' | 'createdAt' | 'secret'>) => void;
 }
 
-function uid(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function sortCaptures(captures: Capture[]): Capture[] {
-  return [...captures].sort((a, b) => {
-    const ka = mediaKeyOf(a);
-    const kb = mediaKeyOf(b);
-    if (ka !== kb) return ka.localeCompare(kb);
-    return a.time - b.time;
-  });
-}
-
-export const useCaptureStore = create<CaptureState>((set, get) => ({
-  captures: load(),
-  add: (c) =>
-    set((s) => {
-      const next = sortCaptures([...s.captures, { ...c, id: uid(), createdAt: Date.now() }]);
-      persist(next);
-      return { captures: next };
-    }),
-  remove: (id) =>
-    set((s) => {
-      const next = s.captures.filter((c) => c.id !== id);
-      persist(next);
-      return { captures: next };
-    }),
-  clearVideo: (mediaKey) =>
-    set((s) => {
-      const next = s.captures.filter((c) => mediaKeyOf(c) !== mediaKey);
-      persist(next);
-      return { captures: next };
-    }),
-  claimLegacyVideo: (videoPath, videoId) => {
-    const count = get().captures.filter(
-      (c) => c.videoPath === videoPath && c.videoId == null,
-    ).length;
-    if (!count) return 0;
-    set((s) => {
-      const next = sortCaptures(
-        s.captures.map((c) =>
-          c.videoPath === videoPath && c.videoId == null ? { ...c, videoId } : c,
-        ),
-      );
-      persist(next);
-      return { captures: next };
-    });
-    return count;
-  },
-  relinkVideo: (videoPath, fromVideoId, toVideoId) => {
-    const count = get().captures.filter((c) => c.videoId === fromVideoId).length;
-    if (!count) return 0;
-    set((s) => {
-      const next = sortCaptures(
-        s.captures.map((c) =>
-          c.videoId === fromVideoId ? { ...c, videoPath, videoId: toVideoId } : c,
-        ),
-      );
-      persist(next);
-      return { captures: next };
-    });
-    return count;
-  },
-}));
+export const useCaptureStore = create<CaptureState>((set, get) => {
+  const apply = (captures: Capture[]) => {
+    set({ captures });
+    saveJson(KEY, '캡처 목록', storable(captures), () => storable(get().captures));
+  };
+  return {
+    captures: loadRecords<Capture>(KEY, 'path'),
+    ...recordActions(() => get().captures, (next) => apply(sortRecords(next))),
+    add: (c) => {
+      const secret = useSettingsStore.getState().secret ? { secret: true as const } : {};
+      apply(sortRecords([...get().captures, { ...c, ...secret, id: uid(), createdAt: Date.now() }]));
+    },
+  };
+});

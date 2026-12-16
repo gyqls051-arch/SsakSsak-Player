@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { EXIT_BANNER } from '../data/promos';
 import { useModalFocus } from '../hooks/useModalFocus';
 import PromoBanner from './PromoBanner';
+import SaveWarning from './SaveWarning';
 
 interface Props extends ExitPrompt {
   /** 떠 있던 팝업이 작업 중단 확인으로 바뀐 것인지. */
@@ -51,6 +52,7 @@ export default function ExitAdModal({ promptId, working, switched, onClose }: Pr
               영상을 내보내는 중이에요. 지금 종료하면 작업이 중단되고 만들던 파일은 저장되지 않아요.
             </p>
           )}
+          <SaveWarning className="rounded" />
           <PromoBanner banner={EXIT_BANNER} rounded="rounded-lg" />
         </div>
         <div className="flex border-t border-white/5 shrink-0">

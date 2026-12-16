@@ -1,14 +1,16 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('offcut', {
-  openVideoDialog: () => ipcRenderer.invoke('dialog:openVideo'),
-  openSubtitle: () => ipcRenderer.invoke('dialog:openSubtitle'),
-  openFolder: () => ipcRenderer.invoke('folder:open'),
-  reopenPlaylist: (folder) => ipcRenderer.invoke('playlist:reopen', folder),
+  openVideoDialog: (opts) => ipcRenderer.invoke('dialog:openVideo', opts),
+  openSubtitle: (opts) => ipcRenderer.invoke('dialog:openSubtitle', opts),
+  openFolder: (opts) => ipcRenderer.invoke('folder:open', opts),
+  scanPlaylist: (folder) => ipcRenderer.invoke('playlist:scan', folder),
+  compareMedia: (previous) => ipcRenderer.invoke('media:compare', previous),
   chooseDirectory: (defaultPath) => ipcRenderer.invoke('dialog:chooseDirectory', defaultPath),
   saveFileDialog: (opts) => ipcRenderer.invoke('dialog:saveFile', opts),
   mpv: {
     open: (filePath) => ipcRenderer.invoke('mpv:open', filePath),
+    identity: (loadId) => ipcRenderer.invoke('mpv:identity', loadId),
     command: (cmd, ...args) => ipcRenderer.invoke('mpv:command', cmd, ...args),
     getTracks: () => ipcRenderer.invoke('mpv:getTracks'),
     setProperty: (name, value) => ipcRenderer.invoke('mpv:setProperty', name, value),

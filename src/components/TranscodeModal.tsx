@@ -57,7 +57,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [committing, setCommitting] = useState(false);
-  const [result, setResult] = useState<{ path: string; renamed: boolean } | null>(null);
+  const [result, setResult] = useState<{ path: string; renamed: boolean; backup?: string } | null>(null);
   const [startedAt, setStartedAt] = useState<number>(0);
 
   const current: Source = source ?? {
@@ -162,7 +162,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
         setNotice('변환하지 않았어요. 원본 영상은 그대로예요.');
         return;
       }
-      setResult({ path: done.output, renamed: done.renamed });
+      setResult({ path: done.output, renamed: done.renamed, backup: done.backup });
       setPhase('done');
     } catch (e) {
       setFailure(describeFailure(e));
@@ -355,6 +355,11 @@ export default function TranscodeModal({ open, onClose }: Props) {
                   <div className="text-[10px] font-mono truncate text-white/70" title={result.path}>
                     {basename(result.path)}
                   </div>
+                  {result.backup && (
+                    <p role="alert" className="text-xs leading-relaxed text-amber-200 break-all">
+                      이전 파일을 원래 이름으로 되돌리지 못했어요. 이 파일에 그대로 있어요: {result.backup}
+                    </p>
+                  )}
                 </div>
               )}
 

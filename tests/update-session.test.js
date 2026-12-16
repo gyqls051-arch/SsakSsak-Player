@@ -117,3 +117,21 @@ test('자동 확인 결과를 받아 열린 창은 버전 정보를 다시 읽�
   assert.equal(log.view.check.state, 'done');
   assert.equal(log.view.check.response, initialCheck);
 });
+
+test('확인하는 도중 설정을 바꾸면, 먼저 보낸 요청이 들고 온 옛 설정으로 되돌리지 않는다', async () => {
+  const waiting = [];
+  const later = () => new Promise((resolve) => waiting.push(resolve));
+  const { session, log } = open({
+    info: later,
+    check: later,
+    setAutoCheck: async (enabled) => ({ ...defaultPrefs, auto_check_enabled: enabled }),
+  });
+  const all = [session.loadInfo(), session.runCheck()];
+  await session.setAutoCheck(false);
+  waiting[0](info());
+  waiting[1](checkResponse('new_version'));
+  await Promise.all(all);
+  assert.equal(log.view.prefs.auto_check_enabled, false);
+  assert.equal(log.view.info.prefs.auto_check_enabled, false);
+  assert.equal(log.view.check.state, 'done');
+});

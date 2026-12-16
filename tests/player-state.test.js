@@ -57,7 +57,7 @@ test('폴더 재생목록: localStorage 에 저장하고 잘못된 데이터는 
   usePlaylistStore.getState().setPlaylist('D:\\새폴더', ['D:\\새폴더\\c.mp4']);
   assert.deepEqual(JSON.parse(storage.get('offcut.player.playlist')), {
     folder: 'D:\\새폴더',
-    files: ['D:\\새폴더\\c.mp4'],
+    names: ['c.mp4'],
   });
   usePlaylistStore.getState().clear();
   assert.equal(storage.has('offcut.player.playlist'), false);
@@ -70,7 +70,7 @@ test('폴더 재생목록: localStorage 에 저장하고 잘못된 데이터는 
   );
 });
 
-test('메모 · 캡처: 경로만 있던 기록은 처음 열 때 식별값을 얻고, 같은 내용은 새 경로로 다시 연결한다', () => {
+test('메모 · 캡처: 경로만 있던 예전 기록을 잃지 않고, 확인한 뒤에만 지금 영상으로 옮긴다', () => {
   installLocalStorage({
     'offcut.player.notes': JSON.stringify([
       { id: 'n1', videoPath: 'D:\\old.mp4', time: 12, frame: 288, text: '고치기', createdAt: 1 },
@@ -79,40 +79,32 @@ test('메모 · 캡처: 경로만 있던 기록은 처음 열 때 식별값을 �
       { id: 'c1', videoPath: 'D:\\old.mp4', path: 'C:\\cap.png', time: 12, frame: 288, createdAt: 1 },
     ]),
   });
-  const notesModule = loadTs(src('store', 'notesStore.ts'));
-  const capturesModule = loadTs(src('store', 'captureStore.ts'));
-  const notes = notesModule.useNotesStore;
-  const captures = capturesModule.useCaptureStore;
+  const notes = loadTs(src('store', 'notesStore.ts')).useNotesStore;
+  const captures = loadTs(src('store', 'captureStore.ts')).useCaptureStore;
+  const legacy = { path: 'D:\\old.mp4', videoId: null, stamp: null };
+  const now = { path: 'D:\\new-name.mp4', videoId: 'content-1', stamp: 5 };
+  const rows = () => [notes.getState().notes[0], captures.getState().captures[0]];
 
-  assert.equal(notes.getState().claimLegacyVideo('D:\\old.mp4', 'content-1'), 1);
-  assert.equal(captures.getState().claimLegacyVideo('D:\\old.mp4', 'content-1'), 1);
-  assert.equal(notes.getState().notes[0].videoId, 'content-1');
-  assert.equal(captures.getState().captures[0].videoId, 'content-1');
+  for (const store of [notes, captures]) store.getState().identify({ ...now, path: 'D:\\old.mp4' }, 1000);
+  assert.deepEqual(rows().map((r) => r.videoId), [null, null], '이번 재생 전에 만든 기록에는 식별값을 붙이지 않는다');
 
-  notes.getState().relinkVideo('D:\\new-name.mp4', 'content-1', 'content-1');
-  captures.getState().relinkVideo('D:\\new-name.mp4', 'content-1', 'content-1');
-  assert.equal(notes.getState().notes[0].videoPath, 'D:\\new-name.mp4');
-  assert.equal(captures.getState().captures[0].videoPath, 'D:\\new-name.mp4');
-  assert.equal(notes.getState().notes[0].videoId, 'content-1');
+  for (const store of [notes, captures]) store.getState().relink(legacy, now);
+  for (const row of rows()) assert.deepEqual([row.videoPath, row.videoId, row.stamp], ['D:\\new-name.mp4', 'content-1', 5]);
 
-  notes.getState().relinkVideo('D:\\new-name.mp4', 'content-1', 'content-2');
-  captures.getState().relinkVideo('D:\\new-name.mp4', 'content-1', 'content-2');
-  assert.equal(notes.getState().notes[0].videoId, 'content-2');
-  assert.equal(captures.getState().captures[0].videoId, 'content-2');
-
-  notes.getState().clearVideo('content-2');
-  captures.getState().clearVideo('content-2');
-  assert.equal(notes.getState().notes.length, 0);
-  assert.equal(captures.getState().captures.length, 0);
+  for (const store of [notes, captures]) store.getState().clearVideo({ ...now, videoId: 'content-2' });
+  assert.equal(rows().filter(Boolean).length, 2, '다른 영상의 기록은 지우지 않는다');
+  for (const store of [notes, captures]) store.getState().clearVideo(now);
+  assert.equal(rows().filter(Boolean).length, 0);
 });
 
-test('미디어 키: 식별값을 우선 쓰고 없는 예전 기록만 경로로 본다', () => {
+test('영상 구분: 경로 · 식별값 · 수정 시각이 모두 맞아야 같은 파일로 본다', () => {
   installLocalStorage();
-  const { mediaKeyOf, matchesMedia, currentMediaKey } = loadTs(src('utils', 'mediaIdentity.ts'));
-  assert.equal(mediaKeyOf({ videoPath: 'D:\\a.mp4', videoId: 'id-1' }), 'id-1');
-  assert.equal(mediaKeyOf({ videoPath: 'D:\\a.mp4', videoId: null }), 'D:\\a.mp4');
-  assert.equal(currentMediaKey('id-1', 'D:\\a.mp4'), 'id-1');
-  assert.equal(currentMediaKey(null, 'D:\\a.mp4'), 'D:\\a.mp4');
-  assert.equal(matchesMedia({ videoPath: 'D:\\a.mp4', videoId: 'id-1' }, 'id-1'), true);
-  assert.equal(matchesMedia({ videoPath: 'D:\\a.mp4', videoId: 'id-1' }, 'D:\\a.mp4'), false);
+  const { matchesMedia } = loadTs(src('utils', 'mediaIdentity.ts'));
+  const item = { videoPath: 'D:\\a.mp4', videoId: 'id-1', stamp: 5 };
+  const media = { path: 'd:/A.mp4', videoId: 'id-1', stamp: 5 };
+  assert.equal(matchesMedia(item, media), true, '구분자와 대소문자는 가리지 않는다');
+  assert.equal(matchesMedia(item, { ...media, path: 'D:\\b.mp4' }), false, '식별값이 같아도 다른 경로면 아니다');
+  assert.equal(matchesMedia(item, { ...media, videoId: 'id-2' }), false);
+  assert.equal(matchesMedia(item, { ...media, stamp: 6 }), false);
+  assert.equal(matchesMedia(item, { ...media, videoId: null, stamp: null }), true, '식별값을 읽기 전에는 경로로 본다');
 });

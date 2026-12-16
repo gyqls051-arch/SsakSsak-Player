@@ -6,6 +6,10 @@ const { mediaIdentity } = require('./media-identity.js');
 
 const START_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
+/** 식별값이 이 안에 나오면 파일 이름과 함께 알리고, 늦으면 재생부터 시작한다. */
+const IDENTITY_GRACE_MS = 150;
+const QUIT_TIMEOUT_MS = 2_000;
+const KILL_TIMEOUT_MS = 2_000;
 
 // node-mpv 의 기본 주소(\\.\pipe\mpvserver)를 쓰면 이미 떠 있는 다른 mpv 에 붙어
 // 남의 재생을 조종하거나 종료시킬 수 있다. 실행마다 추측할 수 없는 이름을 새로 만든다.
@@ -22,6 +26,31 @@ function withTimeout(promise, timeoutMs, message) {
       timer = setTimeout(() => reject(new Error(message)), timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+function hasExited(proc) {
+  return !proc || proc.exitCode !== null || proc.signalCode !== null;
+}
+
+// 프로세스가 실제로 사라질 때까지 기다린다. 사라졌으면 true.
+function waitForExit(proc, timeoutMs) {
+  if (hasExited(proc)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      proc.removeListener('exit', finish);
+      resolve(hasExited(proc));
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    proc.once('exit', finish);
+  });
+}
+
+// 앱이 직접 띄운 이 프로세스 하나만 정리한다. 이름으로 찾지 않으므로 다른 mpv 는 건드리지 않는다.
+async function killOwned(proc) {
+  if (hasExited(proc)) return true;
+  try { proc.kill('SIGKILL'); } catch { /* 이미 끝났다 */ }
+  return waitForExit(proc, KILL_TIMEOUT_MS);
 }
 
 // Whitelist of mpv properties the renderer may read/write through IPC.
@@ -80,10 +109,13 @@ class MpvController {
     this.nextLoadId = 0;
     this.activeLoadId = 0;
     this.eofReached = false;
+    /** 지금 파일의 식별값을 읽는 작업. 다른 파일을 열거나 끝낼 때 취소한다. */
+    this.identity = null;
     this.lastStatus = {
       loadId: 0,
       filename: null,
       videoId: null,
+      videoStamp: null,
       duration: 0,
       position: 0,
       paused: true,
@@ -171,11 +203,7 @@ class MpvController {
     } catch (error) {
       if (this.mpv === mpv) this.mpv = null;
       this.started = false;
-      try {
-        mpv.mpvPlayer?.kill();
-      } catch {
-        // Process may not have been spawned or may already have exited.
-      }
+      await killOwned(mpv.mpvPlayer);
       throw error;
     }
   }
@@ -265,6 +293,7 @@ class MpvController {
       ...this.lastStatus,
       filename: null,
       videoId: null,
+      videoStamp: null,
       duration: 0,
       position: 0,
       paused: true,
@@ -281,9 +310,29 @@ class MpvController {
 
   open(filePath) {
     const loadId = ++this.nextLoadId;
+    this.identity?.abort.abort();
     const job = this.openQueue.then(() => this._open(filePath, loadId));
     this.openQueue = job.catch(() => {});
     return job;
+  }
+
+  // 재생을 막지 않도록 뒤에서 식별값을 읽는다. 끝나면 상태로 알린다.
+  _identify(filePath, loadId) {
+    const abort = new AbortController();
+    const promise = mediaIdentity(filePath, { signal: abort.signal }).then((identity) => {
+      if (identity && !this.disposed && this.lastStatus.loadId === loadId && this.lastStatus.filename === filePath) {
+        this.lastStatus = { ...this.lastStatus, videoId: identity.videoId, videoStamp: identity.stamp };
+        this._emit();
+      }
+      return identity;
+    });
+    this.identity = { loadId, abort, promise };
+    return promise;
+  }
+
+  /** 이 열기 요청의 식별값. 시간 안에 읽지 못했거나 다른 파일로 넘어갔으면 null. */
+  identityOf(loadId) {
+    return this.identity?.loadId === loadId ? this.identity.promise : Promise.resolve(null);
   }
 
   async _open(filePath, loadId) {
@@ -315,12 +364,19 @@ class MpvController {
       // this transient file; the queue will immediately load the latest request.
       if (loadId !== this.nextLoadId) return { loadId, stale: true };
 
-      const videoId = await mediaIdentity(filePath);
+      const identifying = this._identify(filePath, loadId);
+      let graceTimer;
+      const identity = await Promise.race([
+        identifying,
+        new Promise((resolve) => { graceTimer = setTimeout(resolve, IDENTITY_GRACE_MS, null); }),
+      ]);
+      clearTimeout(graceTimer);
       this.lastStatus = {
         ...this.lastStatus,
         loadId,
         filename: filePath,
-        videoId,
+        videoId: identity?.videoId ?? null,
+        videoStamp: identity?.stamp ?? null,
         position: 0,
         duration: 0,
         paused: false,
@@ -345,7 +401,7 @@ class MpvController {
         if (muted.status === 'fulfilled') this.lastStatus.muted = !!muted.value;
         this._emit();
       }
-      return { loadId, stale: false, videoId };
+      return { loadId, stale: false };
     } catch (cause) {
       // node-mpv 는 Error 가 아닌 일반 객체로 거절해 화면에 '[object Object]' 로만 전달된다.
       const error = cause instanceof Error
@@ -357,6 +413,7 @@ class MpvController {
           loadId,
           filename: null,
           videoId: null,
+          videoStamp: null,
           duration: 0,
           position: 0,
           paused: true,
@@ -496,21 +553,39 @@ class MpvController {
     return this.mpv.getProperty(name);
   }
 
+  /** mpv 프로세스가 실제로 끝날 때까지 기다린다. 끝났으면 true. */
   dispose() {
-    this.disposed = true;
-    this.started = false;
-    this.nextLoadId += 1;
-    const mpv = this.mpv;
-    this.mpv = null;
-    if (!mpv) return Promise.resolve();
+    this.disposing ??= this._dispose();
+    return this.disposing;
+  }
 
-    return withTimeout(Promise.resolve(mpv.quit()), 2_000, 'mpv 종료 시간이 초과되었습니다').catch(() => {
-      try {
-        mpv.mpvPlayer?.kill('SIGKILL');
-      } catch {
-        // Process already exited.
+  async _dispose() {
+    this.disposed = true;
+    this.nextLoadId += 1;
+    this.identity?.abort.abort();
+    const mpv = this.mpv;
+    const ready = this.started;
+    const starting = this.startingPromise;
+    this.started = false;
+    this.mpv = null;
+    if (!mpv) return true;
+    if (!ready) {
+      // 시작하는 중이면 정상 종료를 부탁할 통로가 아직 없다. 프로세스가 생기는 대로 정리한다.
+      let settled = false;
+      const done = () => { settled = true; };
+      Promise.resolve(starting).then(done, done);
+      const deadline = Date.now() + KILL_TIMEOUT_MS;
+      while (!mpv.mpvPlayer && !settled && Date.now() < deadline) {
+        await new Promise((resolve) => { setTimeout(resolve, 25); });
       }
-    });
+      return killOwned(mpv.mpvPlayer);
+    }
+    const proc = mpv.mpvPlayer;
+    proc?.on?.('error', () => {}); // quit() 이 오류 리스너를 모두 떼므로 하나는 남겨 둔다
+    // quit() 은 명령만 보내고 바로 돌아오므로 그 결과가 아니라 프로세스 종료를 기다린다.
+    Promise.resolve().then(() => mpv.quit()).catch(() => {});
+    if (await waitForExit(proc, QUIT_TIMEOUT_MS)) return true;
+    return killOwned(proc);
   }
 }
 

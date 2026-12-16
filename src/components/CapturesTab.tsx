@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useCaptureStore, type Capture } from '../store/captureStore';
-import { usePlayerStore } from '../store/playerStore';
+import { useCurrentMedia } from '../store/playerStore';
 import { askConfirm, showFailure } from '../store/dialogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { formatTime, captureUrl } from '../utils/format';
-import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
+import { matchesMedia } from '../utils/mediaIdentity';
 
 interface Props {
   onPreview: (c: Capture) => void;
@@ -88,9 +88,7 @@ async function exportContactSheet(caps: Capture[]): Promise<SavedFile | null> {
 }
 
 export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved }: Props) {
-  const filename = usePlayerStore((s) => s.filename);
-  const videoId = usePlayerStore((s) => s.videoId);
-  const mediaKey = currentMediaKey(videoId, filename);
+  const media = useCurrentMedia();
   const allCaptures = useCaptureStore((s) => s.captures);
   const remove = useCaptureStore((s) => s.remove);
   const clearVideo = useCaptureStore((s) => s.clearVideo);
@@ -100,7 +98,7 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
 
   // Only show captures from the currently open video.
-  const captures = mediaKey ? allCaptures.filter((c) => matchesMedia(c, mediaKey)) : [];
+  const captures = media ? allCaptures.filter((c) => matchesMedia(c, media)) : [];
 
   const markMissing = (id: string) => {
     setMissing((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
@@ -273,13 +271,13 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
           </button>
           <button
             onClick={async () => {
-              if (!mediaKey) return;
+              if (!media) return;
               const ok = await askConfirm({
                 title: `이 영상의 캡처 ${captures.length}개를 목록에서 지울까요?`,
                 body: '목록만 비워지고 저장된 이미지 파일은 캡처 폴더에 남아요.',
                 confirmLabel: '목록 지우기',
               });
-              if (ok) clearVideo(mediaKey);
+              if (ok) clearVideo(media);
             }}
             className="text-white/40 hover:text-white"
           >

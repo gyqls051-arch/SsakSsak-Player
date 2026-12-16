@@ -1,7 +1,8 @@
 const state = require('./state.js');
 const { terminateTrackedChildren } = require('./utils.js');
 
-const MPV_DISPOSE_TIMEOUT_MS = 2_500;
+// 정상 종료를 기다리고(2초), 안 끝나면 강제로 정리해 확인하는(2초) 시간보다 길어야 한다.
+const MPV_DISPOSE_TIMEOUT_MS = 7_000;
 
 function withCleanupTimeout(promise, timeoutMs) {
   return Promise.race([
