@@ -74,7 +74,8 @@ test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 �
   assert.equal(build.nsis.uninstallDisplayName, '싹싹플레이어 ${version}');
   const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
   assert.match(nsh, /!macro customHeader[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"/);
-  assert.match(nsh, /!macro customInstall[\s\S]*\$DESKTOP\\싹싹김치 플레이어\.lnk[\s\S]*\$SMPROGRAMS\\싹싹김치 플레이어\.lnk/);
+  assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*!insertmacro ssakMatchShortcutTarget "\$\{LINK\}" "\$appExe"[\s\S]*Delete "\$\{LINK\}"/);
+  assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$DESKTOP\\싹싹김치 플레이어\.lnk"[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$SMPROGRAMS\\싹싹김치 플레이어\.lnk"/);
   const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
   // 이 매크로가 있으면 기본 동작(RMDir /r $INSTDIR)은 !else 쪽이라 컴파일되지 않는다.
   assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
@@ -182,6 +183,78 @@ SectionEnd
   ], { env: { ...process.env, SSAK_TEST_UPDATED: '1' }, encoding: 'utf8' }).trim();
   assert.notEqual(status, '0');
   assert.deepEqual(files(busy), before);
+});
+
+test('옛 바로가기 정리: 대상이 우리 실행 파일인 바로가기만 일치로 판정하고 나머지는 남긴다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
+  const work = temp(t);
+  const app = path.join(work, "O'Brien (test)");
+  const otherDir = path.join(work, 'other');
+  const ourExe = path.join(app, `${PRODUCT}.exe`);
+  const sameNameOtherExe = path.join(otherDir, `${PRODUCT}.exe`);
+  const otherExe = path.join(otherDir, 'other.exe');
+  put(app, [`${PRODUCT}.exe`]);
+  put(otherDir, [`${PRODUCT}.exe`, 'other.exe']);
+  const nsh = path.join(work, 'app-files.nsh');
+  fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+
+  const linksDir = path.join(work, 'links');
+  fs.mkdirSync(linksDir);
+  const corruptLnk = path.join(linksDir, 'corrupt.lnk');
+  fs.writeFileSync(corruptLnk, 'not a real shortcut');
+  const dirLnk = path.join(linksDir, 'folder.lnk');
+  fs.mkdirSync(dirLnk);
+
+  const checker = path.join(work, 'check-links.exe');
+  const resultFile = path.join(work, 'result.txt');
+  const script = `
+Unicode true
+OutFile "${checker}"
+RequestExecutionLevel user
+SilentInstall silent
+!include LogicLib.nsh
+!include FileFunc.nsh
+!define VERSION "0.3.1"
+!include "${path.join(root, 'build', 'installer.nsh')}"
+Section
+  CreateShortCut "${path.join(linksDir, 'ours.lnk')}" "${ourExe}"
+  CreateShortCut "${path.join(linksDir, 'other.lnk')}" "${otherExe}"
+  CreateShortCut "${path.join(linksDir, 'same-name-other-dir.lnk')}" "${sameNameOtherExe}"
+
+  FileOpen $R0 "${resultFile}" w
+  !insertmacro ssakMatchShortcutTarget "${path.join(linksDir, 'ours.lnk')}" "${ourExe}" $R9
+  FileWrite $R0 "ours=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${path.join(linksDir, 'other.lnk')}" "${ourExe}" $R9
+  FileWrite $R0 "other=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${path.join(linksDir, 'same-name-other-dir.lnk')}" "${ourExe}" $R9
+  FileWrite $R0 "sameNameOtherDir=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${corruptLnk}" "${ourExe}" $R9
+  FileWrite $R0 "corrupt=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${dirLnk}" "${ourExe}" $R9
+  FileWrite $R0 "folder=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${path.join(linksDir, 'missing.lnk')}" "${ourExe}" $R9
+  FileWrite $R0 "missing=$R9$\\n"
+  FileClose $R0
+SectionEnd
+`;
+  const nsisDir = path.dirname(path.dirname(makensis));
+  execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
+    input: script,
+    cwd: work,
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+  });
+  const run = spawnSync(checker, [], { windowsVerbatimArguments: true });
+  assert.equal(run.status, 0);
+  const actual = Object.fromEntries(
+    fs.readFileSync(resultFile, 'utf8').trim().split(/\r?\n/).map((line) => line.split('=')),
+  );
+  assert.deepEqual(actual, {
+    ours: '1',
+    other: '0',
+    sameNameOtherDir: '0',
+    corrupt: '0',
+    folder: '0',
+    missing: '0',
+  });
 });
 
 test('빌드 기록: 이번 빌드가 설치 파일을 만들었을 때만 쓴다', async (t) => {
