@@ -110,12 +110,17 @@ function shouldAutoCheck(prefs) {
   return normalizePrefs(prefs).auto_check_enabled;
 }
 
+/** 미루거나 건너뛸 수 없는 안내인지. */
+function isRequiredAlert(result) {
+  return result?.kind === 'killswitch' || result?.kind === 'force_update' ||
+    (result?.kind === 'manual_update' && result.required === true);
+}
+
 function shouldShowUpdateAlert(result, prefs, { manual = false, now = nowSeconds() } = {}) {
   if (!result) return false;
   if (manual) return true;
   const kind = typeof result.kind === 'string' ? result.kind : '';
-  const required = result.required === true;
-  if (kind === 'killswitch' || kind === 'force_update' || (kind === 'manual_update' && required)) return true;
+  if (isRequiredAlert(result)) return true;
   if (kind !== 'new_version' && kind !== 'manual_update') return false;
   const normalized = normalizePrefs(prefs, now);
   const latest = cleanVersion(result.latest || result.latest_version || '');
@@ -128,6 +133,7 @@ module.exports = {
   SNOOZE_DAYS,
   cleanVersion,
   clearUpdateSuppression,
+  isRequiredAlert,
   isSnoozed,
   loadUpdatePrefs,
   normalizePrefs,

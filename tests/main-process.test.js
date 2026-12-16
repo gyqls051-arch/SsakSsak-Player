@@ -231,10 +231,10 @@ test('하드 링크가 없는 파일 시스템(exFAT)에서도 새로 저장하�
   await utils.writeFileAtomic(target, 'three', undefined, { replace: utils.fileIdentity(target) });
   assert.equal(w.read('마커.xmp'), 'three');
 
-  // 복사하다 실패하면 경로로 지우지 않고, 남은 파일의 위치를 알린다.
+  // 복사하다 실패하면 쓰다 만 내 파일만 지운다 (0바이트 파일을 남기지 않는다).
   failCopy(t, async () => {});
-  await assert.rejects(utils.writeFileAtomic(path.join(w.dir, '실패.xmp'), 'x'), { code: 'EBUSY', message: /실패\.xmp/ });
-  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['마커.xmp', '마커_2.xmp', '실패.xmp', '원본.mp4'].sort());
+  await assert.rejects(utils.writeFileAtomic(path.join(w.dir, '실패.xmp'), 'x'), { code: 'EBUSY' });
+  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['마커.xmp', '마커_2.xmp', '원본.mp4'].sort());
 });
 
 // 하드 링크가 없는 드라이브에서 최종 이름을 새로 만든 직후 edit(파일, 핸들) 을 실행한다.

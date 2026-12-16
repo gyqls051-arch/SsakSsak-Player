@@ -13,6 +13,7 @@ const { createExternalOpener } = require('./external-url.js');
 const { RELEASE_PAGE_URL, checkForUpdate } = require('./update-check.js');
 const {
   clearUpdateSuppression,
+  isRequiredAlert,
   loadUpdatePrefs,
   setAutoCheckEnabled,
   shouldAutoCheck,
@@ -20,7 +21,7 @@ const {
   skipUpdateVersion,
   snoozeUpdateAlerts,
 } = require('./update-prefs.js');
-const { mediaIdentity } = require('./media-identity.js');
+const { compareMedia, mediaIdentity } = require('./media-identity.js');
 const {
   resolveBinary,
   getCaptureDir,
@@ -29,6 +30,8 @@ const {
   isPathInsideCaptureDir,
   validateMediaInput,
   listVideoFiles,
+  SUBTITLE_EXTS,
+  validateSubtitleInput,
   uniquePath,
   FF_PROTOCOL_WHITELIST,
   thumbnailWithFfmpeg,
@@ -106,8 +109,13 @@ async function withOutput(target, run) {
 }
 
 // renamed: 작업하는 사이 같은 이름의 파일이 생겨 다른 이름으로 저장했는지.
+// backup: 교체하려던 이전 파일이 제자리로 돌아가지 못했을 때만, 지금 있는 위치.
 function savedResult(target, saved) {
-  return { path: saved, renamed: pathKey(path.basename(saved)) !== pathKey(path.basename(target.path)) };
+  return {
+    path: saved,
+    renamed: pathKey(path.basename(saved)) !== pathKey(path.basename(target.path)),
+    ...(target.backup ? { backup: target.backup } : {}),
+  };
 }
 
 // 네이티브 확인창. mpv 영상 창보다 위에 뜨고, 누른 버튼 번호를 돌려준다.
@@ -349,11 +357,13 @@ function registerProtocols() {
 
 function registerIpc() {
   // ---------- Dialogs ----------
-  secureHandle('dialog:openVideo', async () => {
+  // 시크릿 모드에서는 Windows 의 '최근 문서'에도 남기지 않는다.
+  const openProperties = (kind, opts) => (opts?.secret === true ? [kind, 'dontAddToRecent'] : [kind]);
+  secureHandle('dialog:openVideo', async (_evt, opts) => {
     if (!state.mainWindow) return null;
     const result = await dialog.showOpenDialog(state.mainWindow, {
       title: '영상 파일 선택',
-      properties: ['openFile'],
+      properties: openProperties('openFile', opts),
       filters: [
         {
           name: 'Video',
@@ -366,18 +376,17 @@ function registerIpc() {
     return result.filePaths[0];
   });
 
-  secureHandle('dialog:openSubtitle', async () => {
+  secureHandle('dialog:openSubtitle', async (_evt, opts) => {
     if (!state.mainWindow) return null;
     const result = await dialog.showOpenDialog(state.mainWindow, {
       title: '자막 파일 선택',
-      properties: ['openFile'],
-      filters: [
-        { name: 'Subtitle', extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub', 'sup'] },
-        { name: 'All Files', extensions: ['*'] },
-      ],
+      properties: openProperties('openFile', opts),
+      filters: [{ name: 'Subtitle', extensions: SUBTITLE_EXTS }],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
+    const subtitle = validateSubtitleInput(result.filePaths[0]);
+    state.approvedSubtitles.add(pathKey(subtitle));
+    return subtitle;
   });
 
   secureHandle('dialog:saveFile', async (_evt, opts) => {
@@ -393,22 +402,24 @@ function registerIpc() {
   });
 
   // Open a folder and return its playable video files (for the playlist view).
-  secureHandle('folder:open', async () => {
+  secureHandle('folder:open', async (_evt, opts) => {
     if (!state.mainWindow) return null;
     const result = await dialog.showOpenDialog(state.mainWindow, {
       title: '폴더 열기',
-      properties: ['openDirectory'],
+      properties: openProperties('openDirectory', opts),
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const folder = result.filePaths[0];
-    return { folder, files: listVideoFiles(folder) };
+    return { folder, files: await listVideoFiles(folder) };
   });
 
-  secureHandle('playlist:reopen', async (_evt, folder) => {
-    if (typeof folder !== 'string' || folder.length > 4096) throw new Error('폴더 경로가 올바르지 않습니다');
-    const canonical = canonicalExistingPath(folder);
-    if (!fs.statSync(canonical).isDirectory()) throw new Error('폴더가 아닙니다');
-    return { folder: canonical, files: listVideoFiles(canonical) };
+  // 폴더에 지금 있는 영상. 폴더를 읽을 수 없으면 null — 목록은 화면 쪽이 그대로 지킨다.
+  // 경로는 저장된 목록과 비교할 수 있도록 받은 표기를 그대로 쓴다.
+  secureHandle('playlist:scan', async (_evt, folder) => {
+    if (typeof folder !== 'string' || folder.length > 4096 || !path.isAbsolute(folder)) {
+      throw new Error('폴더 경로가 올바르지 않습니다');
+    }
+    return listVideoFiles(folder).catch(() => null);
   });
 
   secureHandle('dialog:chooseDirectory', async (_evt, defaultPath) => {
@@ -435,7 +446,42 @@ function registerIpc() {
     const safeInput = validateMediaInput(filePath);
     return ensureMpv(onStatus).open(safeInput);
   });
-  secureHandle('mpv:command', async (_evt, command, ...args) => ensureMpv(onStatus).command(command, ...args));
+  secureHandle('mpv:identity', (_evt, loadId) => state.mpv?.identityOf(loadId) ?? null);
+  secureHandle('mpv:command', async (_evt, command, ...args) => {
+    if (command === 'addSub') {
+      // 사용자가 열기 창에서 고른 자막만, 여는 순간에도 여전히 그 파일일 때 mpv 에 넘긴다.
+      const subtitle = validateSubtitleInput(args[0]);
+      if (!state.approvedSubtitles.has(pathKey(subtitle))) throw new Error('열기 창에서 고르지 않은 자막입니다');
+      return ensureMpv(onStatus).command('addSub', subtitle);
+    }
+    return ensureMpv(onStatus).command(command, ...args);
+  });
+
+  // 지금 재생 중인 영상과 예전 기록의 영상이 같은 내용인지 끝까지 비교한다. 재생과 따로 돌고,
+  // 새로 부르거나 다른 파일을 열면 앞의 비교는 취소된다.
+  let comparing = null;
+  secureHandle('media:compare', async (_evt, previous) => {
+    comparing?.abort();
+    const abort = new AbortController();
+    comparing = abort;
+    const current = state.mpv?.lastStatus.filename;
+    const previousPath = previous?.path;
+    if (!current || typeof previousPath !== 'string' || !path.isAbsolute(previousPath)) return 'unknown';
+    const watch = setInterval(() => {
+      if (state.isQuitting || state.mpv?.lastStatus.filename !== current) abort.abort();
+    }, 200);
+    try {
+      // 이전 경로에 그새 다른 파일이 놓였으면 기록을 남긴 영상은 거기에 없는 것이다.
+      const there = await mediaIdentity(previousPath, { signal: abort.signal });
+      if (there && (there.videoId !== previous.videoId || (previous.stamp !== null && there.stamp !== previous.stamp))) {
+        return 'missing';
+      }
+      return await compareMedia(current, previousPath, { signal: abort.signal });
+    } finally {
+      clearInterval(watch);
+      if (comparing === abort) comparing = null;
+    }
+  });
   secureHandle('mpv:getTracks', async () => ensureMpv(onStatus).getTracks());
   secureHandle('mpv:setProperty', async (_evt, name, value) => ensureMpv(onStatus).setProperty(name, value));
   secureHandle('mpv:setABLoop', async (_evt, inPoint, outPoint) => ensureMpv(onStatus).setABLoop(inPoint, outPoint));
@@ -656,8 +702,16 @@ function registerIpc() {
       throw error;
     }
     recordGeneratedPath(outPath);
-    const videoId = await mediaIdentity(inputPath);
-    return { path: outPath, videoPath: inputPath, videoId, time: timePos, frame };
+    // 여기서 다시 읽으면 느린 디스크에서 캡처가 늦어진다. 열 때 읽은 값을 쓴다.
+    const playing = m.lastStatus?.filename && pathKey(m.lastStatus.filename) === pathKey(inputPath) ? m.lastStatus : null;
+    return {
+      path: outPath,
+      videoPath: playing?.filename ?? inputPath,
+      videoId: playing?.videoId ?? null,
+      stamp: playing?.videoStamp ?? null,
+      time: timePos,
+      frame,
+    };
   });
 
   // Electron 45 replaced the old synchronous clipboard.writeImage with the
@@ -684,14 +738,16 @@ function registerIpc() {
   secureHandle('capture:copyCurrent', async () => {
     const m = ensureMpv(onStatus);
     await readCurrentFrame(); // throws if nothing is playing
-    const tmp = path.join(os.tmpdir(), `offcut_clip_${Date.now()}.png`);
+    // 이름이 겹칠 수 없게 이번에만 쓰는 폴더를 새로 만들고, 그 폴더만 지운다.
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ssakssak-clip-'));
+    const tmp = path.join(dir, 'frame.png');
     try {
       await m.screenshotToFile(tmp);
       const img = nativeImage.createFromPath(tmp);
       if (img.isEmpty()) throw new Error('클립보드 이미지 생성 실패');
       await writeClipboardImage(img);
     } finally {
-      fs.promises.unlink(tmp).catch(() => {});
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     }
     return { ok: true };
   });
@@ -825,8 +881,9 @@ function registerIpc() {
       });
       task.job = job;
       try {
-        const { path: output, renamed } = savedResult(target, await job.run());
-        return { jobId, output, renamed };
+        const saved = await job.run();
+        const { path: output, ...rest } = savedResult({ ...target, backup: job.target?.backup }, saved);
+        return { jobId, output, ...rest };
       } catch (error) {
         if (job.cancelled) return { cancelled: true };
         throw error;
@@ -1026,13 +1083,16 @@ function registerIpc() {
     };
   });
   secureHandle('updates:autoCheck', async () => {
-    const prefs = loadUpdatePrefs(updatePrefsPath());
-    if (!shouldAutoCheck(prefs)) return { checked: false, result: null, show: false, prefs };
+    const before = loadUpdatePrefs(updatePrefsPath());
+    if (!shouldAutoCheck(before)) return { checked: false, result: null, show: false, prefs: before };
     const result = await fetchUpdate();
+    // 확인하는 사이 사용자가 끄거나 미루거나 건너뛰었을 수 있다. 지금 설정으로 판단한다.
+    const prefs = loadUpdatePrefs(updatePrefsPath());
     return {
       checked: true,
       result,
-      show: shouldShowUpdateAlert(result, prefs, { manual: false }),
+      show: shouldShowUpdateAlert(result, prefs, { manual: false }) &&
+        (shouldAutoCheck(prefs) || isRequiredAlert(result)),
       prefs,
     };
   });

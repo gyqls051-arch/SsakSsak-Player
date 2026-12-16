@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from './store/playerStore';
 import { useSettingsStore } from './store/settingsStore';
-import { usePlaylistStore } from './store/playlistStore';
+import { neighborOf, usePlaylistStore } from './store/playlistStore';
 import { useNotesStore, type Note } from './store/notesStore';
 import type { NoteExportFormat } from './components/NotesTab';
 import { useCaptureStore, type Capture } from './store/captureStore';
@@ -16,6 +16,7 @@ import ExitAdModal from './components/ExitAdModal';
 import UpdateModal from './components/UpdateModal';
 import DialogHost from './components/DialogHost';
 import PromoBanner from './components/PromoBanner';
+import SaveWarning from './components/SaveWarning';
 import { HORIZONTAL_BANNER } from './data/promos';
 import { askConfirm, showFailure, useDialogStore } from './store/dialogStore';
 import { useKeyBindings } from './hooks/useKeyBindings';
@@ -26,13 +27,15 @@ import { useABLoopSync } from './hooks/useABLoopSync';
 import { useFfprobeOnFile } from './hooks/useFfprobeOnFile';
 import { useFullscreenSync } from './hooks/useFullscreenSync';
 import { useDragDrop } from './hooks/useDragDrop';
+import { usePlaylistSync } from './hooks/usePlaylistSync';
 import { evalRate, formatTime, formatTimeForFilename } from './utils/format';
-import { savePosition, lookupPosition, removePosition } from './utils/resumeStore';
+import { fitsMedia, savePosition, lookupPosition, removePosition } from './utils/resumeStore';
+import { reconcileRecords } from './utils/relink';
 import {
   applyPlaybackPrefs,
   setVolume as setPlaybackVolume,
 } from './utils/playbackCommands';
-import { currentMediaKey, matchesMedia } from './utils/mediaIdentity';
+import { currentMedia, matchesMedia, normPath, type MediaRef } from './utils/mediaIdentity';
 
 function basename(p: string | null) {
   if (!p) return '파일이 열려있지 않습니다';
@@ -73,6 +76,11 @@ function buildNotesContent(format: NoteExportFormat, notes: Note[]): string {
     .join('\r\n');
 }
 
+/** 이 안에 식별값이 나오면 바로 이어보고, 늦으면 사용자가 고르게 한다. */
+const RESUME_JUMP_MS = 2500;
+/** 폴더를 열 때 앞에서부터 몇 개까지 재생을 시도할지. */
+const FOLDER_OPEN_TRIES = 3;
+
 type Notice = {
   kind: 'info' | 'success';
   text: string;
@@ -105,6 +113,8 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewCapture, setPreviewCapture] = useState<Capture | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
+  const updateOpenRef = useRef(updateOpen);
+  updateOpenRef.current = updateOpen;
   const [updateInitialCheck, setUpdateInitialCheck] = useState<UpdateCheckResult | null>(null);
   /** switched: 종료를 누른 사이 작업이 시작돼 같은 자리에서 다시 묻는 경우. */
   const [exitPrompt, setExitPrompt] = useState<(ExitPrompt & { switched: boolean }) | null>(null);
@@ -123,7 +133,14 @@ export default function App() {
   }, []);
 
   // 완료 안내: 저장된 파일이 있는 폴더를 바로 열 수 있게 한다.
-  const showSaved = useCallback(({ path, renamed }: SavedFile, extra = '') => {
+  const showSaved = useCallback(({ path, renamed, backup }: SavedFile, extra = '') => {
+    if (backup) {
+      // 새 결과는 저장됐지만 교체하려던 이전 파일이 다른 이름으로 남았다. 놓치면 안 되므로 창으로 알린다.
+      showFailure(
+        '저장은 했지만 이전 파일의 이름이 바뀌었어요',
+        `새 파일: ${path}\n이 파일에 그대로 있습니다: ${backup}`,
+      );
+    }
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     setNotice({
       kind: 'success',
@@ -156,6 +173,9 @@ export default function App() {
         try {
           const response = await window.offcut.updates.autoCheck();
           if (cancelled || !response.show || !response.result) return;
+          // 이미 업데이트 창을 열어 보고 있으면 화면을 바꾸지 않는다. 필수 안내만 예외다.
+          const urgent = ['killswitch', 'force_update'].includes(response.result.kind) || response.result.required;
+          if (updateOpenRef.current && !urgent) return;
           setUpdateInitialCheck({
             result: response.result,
             show: response.show,
@@ -173,24 +193,7 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    const stored = usePlaylistStore.getState();
-    if (!stored.folder) return;
-    const folder = stored.folder;
-    let cancelled = false;
-    window.offcut.reopenPlaylist(folder)
-      .then((restored) => {
-        if (cancelled || usePlaylistStore.getState().folder !== folder) return;
-        if (restored.files.length) usePlaylistStore.getState().setPlaylist(restored.folder, restored.files);
-        else usePlaylistStore.getState().clear();
-      })
-      .catch(() => {
-        if (!cancelled && usePlaylistStore.getState().folder === folder) usePlaylistStore.getState().clear();
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const rescanPlaylist = usePlaylistSync();
 
   // ---- Exit popup (self-promo) before the window closes ----
   useEffect(
@@ -198,42 +201,44 @@ export default function App() {
       window.offcut.app.onExitAd((info) => {
         // 종료 직전 이어보기 위치를 한 번 더 저장 (5초 주기 저장의 공백 보완).
         const s = usePlayerStore.getState();
-        if (s.filename && !useSettingsStore.getState().secret) {
-          savePosition(s.filename, s.position, s.duration);
-        }
+        const media = currentMedia(s);
+        if (media) savePosition(media, s.position, s.duration);
         setExitPrompt((prev) => ({ ...info, switched: prev !== null }));
       }),
     [],
   );
 
   // ---- 이어보기: 재생 위치 자동 저장 (5초 주기 + 파일 전환 시) ----
-  const lastPosRef = useRef<{ file: string | null; pos: number; dur: number }>({
-    file: null,
-    pos: 0,
-    dur: 0,
-  });
+  // 시크릿 모드에서 본 파일은 여기에도 남기지 않는다 (나중에 시크릿을 꺼도 저장되지 않게).
+  const lastPosRef = useRef<{ media: MediaRef; pos: number; dur: number } | null>(null);
   const checkpointPosition = useCallback(async () => {
     const s = usePlayerStore.getState();
-    if (!s.filename) return;
+    const media = currentMedia(s);
+    if (!media || useSettingsStore.getState().secret) {
+      lastPosRef.current = null;
+      return;
+    }
     let position = s.position;
     try {
       const fresh = await window.offcut.mpv.getProperty('time-pos');
       if (typeof fresh === 'number' && Number.isFinite(fresh)) position = fresh;
     } catch { /* 조회 실패 시 마지막 렌더 위치 사용 */ }
-    lastPosRef.current = { file: s.filename, pos: position, dur: s.duration };
-    if (!useSettingsStore.getState().secret) savePosition(s.filename, position, s.duration);
+    lastPosRef.current = { media, pos: position, dur: s.duration };
+    savePosition(media, position, s.duration);
   }, []);
   useEffect(() => {
     const tick = () => {
       const s = usePlayerStore.getState();
-      if (useSettingsStore.getState().secret) return;
+      const media = currentMedia(s);
+      if (useSettingsStore.getState().secret) {
+        lastPosRef.current = null;
+        return;
+      }
       // 파일이 바뀌었으면 이전 파일의 마지막 위치를 먼저 기록.
       const prev = lastPosRef.current;
-      if (prev.file && prev.file !== s.filename) {
-        savePosition(prev.file, prev.pos, prev.dur);
-      }
-      lastPosRef.current = { file: s.filename, pos: s.position, dur: s.duration };
-      if (s.filename && !s.paused) savePosition(s.filename, s.position, s.duration);
+      if (prev && prev.media.path !== media?.path) savePosition(prev.media, prev.pos, prev.dur);
+      lastPosRef.current = media && { media, pos: s.position, dur: s.duration };
+      if (media && !s.paused) savePosition(media, s.position, s.duration);
     };
     const id = window.setInterval(tick, 5000);
     window.addEventListener('beforeunload', tick);
@@ -307,96 +312,36 @@ export default function App() {
 
   const openRequestRef = useRef(0);
 
-  const reconcileMediaIdentity = useCallback((target: string, videoId: string | null) => {
-    if (!videoId) return;
-    useCaptureStore.getState().relinkVideo(target, videoId, videoId);
-    useNotesStore.getState().relinkVideo(target, videoId, videoId);
+  /**
+   * 재생을 시작한 뒤에 할 일: 식별값이 나오면 예전 메모 · 캡처를 확인해 연결하고 이어보기 위치로 옮긴다.
+   * 느린 디스크에서는 식별값이 늦게 오므로 재생은 기다리지 않는다.
+   */
+  const settleMedia = useCallback(
+    async (requestId: number, loadId: number, opened: string, openedAt: number) => {
+      const saved = useSettingsStore.getState().secret ? null : lookupPosition(opened);
+      const isCurrent = () =>
+        requestId === openRequestRef.current && usePlayerStore.getState().filename === opened;
+      const identity = await window.offcut.mpv.identity(loadId).catch(() => null);
+      if (!isCurrent()) return;
+      const media: MediaRef = { path: opened, videoId: identity?.videoId ?? null, stamp: identity?.stamp ?? null };
 
-    const captures = useCaptureStore.getState().captures;
-    const notes = useNotesStore.getState().notes;
-    const mismatchIds = new Set<string>();
-    let mismatchCount = 0;
-    for (const item of [...captures, ...notes]) {
-      if (item.videoPath !== target || item.videoId === videoId) continue;
-      if (item.videoId) mismatchIds.add(item.videoId);
-      mismatchCount += 1;
-    }
-    if (mismatchCount === 0) return;
-
-    void askConfirm({
-      title: '이 경로의 영상 파일 내용이 바뀌었어요',
-      body: `이 경로에 연결된 캡처·메모 ${mismatchCount}개가 있습니다. 바뀐 영상에도 이어서 연결할까요? 연결하지 않으면 이전 항목은 숨겨진 채 보관됩니다.`,
-      confirmLabel: '현재 영상에 연결',
-      cancelLabel: '연결하지 않기',
-    }).then((ok) => {
-      if (!ok) return;
-      const current = usePlayerStore.getState();
-      if (current.filename !== target || (current.videoId && current.videoId !== videoId)) return;
-      for (const oldId of mismatchIds) {
-        useCaptureStore.getState().relinkVideo(target, oldId, videoId);
-        useNotesStore.getState().relinkVideo(target, oldId, videoId);
-      }
-      useCaptureStore.getState().claimLegacyVideo(target, videoId);
-      useNotesStore.getState().claimLegacyVideo(target, videoId);
-    });
-  }, []);
-
-  // ---- Handlers ----
-  const performOpen = useCallback(
-    async (
-      path: string | undefined,
-      preservePlaylist: boolean,
-      existingRequestId?: number,
-    ) => {
-      const requestId = existingRequestId ?? ++openRequestRef.current;
-      let target: string | null = path ?? null;
-      try {
-        if (requestId !== openRequestRef.current) return;
-        if (noticeTimer.current) {
-          clearTimeout(noticeTimer.current);
-          noticeTimer.current = null;
-        }
-        setNotice(null);
-
-        target ??= await window.offcut.openVideoDialog();
-        if (!target || requestId !== openRequestRef.current) return;
-        const opened = target;
-
-        await checkpointPosition();
-        await applyPlaybackPrefs();
-        const result = await window.offcut.mpv.open(target);
-        if (requestId !== openRequestRef.current || result.stale) return;
-
-        reconcileMediaIdentity(target, result.videoId ?? null);
-        if (!preservePlaylist) usePlaylistStore.getState().clear();
-        addRecent(target);
-        // 이전 파일의 화면 조정(회전/비율/줌)이 다음 파일에 남지 않게 리셋.
-        await Promise.allSettled([
-          window.offcut.mpv.setProperty('video-rotate', 0),
-          window.offcut.mpv.setProperty('video-aspect-override', '-1'),
-          window.offcut.mpv.setProperty('video-zoom', 0),
-        ]);
-        if (requestId !== openRequestRef.current) return;
-
-        // 이어보기: 저장된 위치가 있으면 그 지점부터 (시크릿 모드 제외).
-        const saved = lookupPosition(target);
-        if (saved && !useSettingsStore.getState().secret) {
-          await window.offcut.mpv.command('seek', saved.position, 'absolute');
-          if (requestId !== openRequestRef.current) return;
+      const resume = () => {
+        if (!isCurrent() || !saved) return;
+        void window.offcut.mpv.command('seek', saved.position, 'absolute');
+      };
+      if (saved && fitsMedia(saved, media, usePlayerStore.getState().duration)) {
+        const at = formatTime(saved.position);
+        if (Date.now() - openedAt < RESUME_JUMP_MS) {
+          resume();
           showTransient(
             {
               kind: 'info',
-              text: `▶ ${formatTime(saved.position)}부터 이어보기`,
+              text: `${at}부터 이어보기`,
               action: {
                 label: '처음부터',
                 onClick: () => {
-                  if (
-                    requestId !== openRequestRef.current ||
-                    usePlayerStore.getState().filename !== opened
-                  ) {
-                    return;
-                  }
-                  window.offcut.mpv.command('seek', 0, 'absolute');
+                  if (!isCurrent()) return;
+                  void window.offcut.mpv.command('seek', 0, 'absolute');
                   removePosition(opened);
                   setNotice(null);
                 },
@@ -404,19 +349,102 @@ export default function App() {
             },
             6000,
           );
-        }
-      } catch (e) {
-        if (requestId === openRequestRef.current) {
-          const failed = target;
-          showFailure(
-            '영상을 열지 못했어요',
-            e,
-            failed ? () => void performOpenRef.current(failed, preservePlaylist) : undefined,
+        } else {
+          // 이미 보고 있는 화면을 갑자기 옮기지 않고 고르게 한다.
+          showTransient(
+            {
+              kind: 'info',
+              text: `지난번에 ${at}까지 봤어요`,
+              action: { label: '이어보기', onClick: () => { resume(); setNotice(null); } },
+            },
+            8000,
           );
         }
       }
+
+      if (!identity) return;
+      useCaptureStore.getState().identify(media, openedAt);
+      useNotesStore.getState().identify(media, openedAt);
+      // 시크릿 모드에서는 예전 기록을 새 위치로 옮겨 적지 않는다.
+      if (useSettingsStore.getState().secret) return;
+      await reconcileRecords({
+        media,
+        isCurrent,
+        compare: (previous) => window.offcut.compareMedia(previous),
+        ask: ({ kind, count, from }) =>
+          askConfirm(
+            kind === 'replaced'
+              ? {
+                  title: '이 경로의 영상 파일이 바뀌었어요',
+                  body: `이 경로에 연결된 캡처·메모 ${count}개가 있습니다. 바뀐 영상에도 이어서 연결할까요? 연결하지 않으면 이전 항목은 숨겨진 채 보관됩니다.`,
+                  confirmLabel: '현재 영상에 연결',
+                  cancelLabel: '연결하지 않기',
+                }
+              : {
+                  title: '예전에 메모한 영상과 같은 영상인가요?',
+                  body: `크기와 일부 내용이 같은 영상에서 남긴 캡처·메모 ${count}개가 있습니다. 이전 위치: ${from} — 이름이나 위치를 바꾼 같은 영상이면 연결하세요. 연결하지 않아도 이전 항목은 그대로 보관됩니다.`,
+                  confirmLabel: '같은 영상이에요, 연결',
+                  cancelLabel: '연결하지 않기',
+                },
+          ),
+      });
     },
-    [addRecent, checkpointPosition, reconcileMediaIdentity, showTransient],
+    [showTransient],
+  );
+
+  // ---- Handlers ----
+  const beginOpen = useCallback(() => {
+    if (noticeTimer.current) {
+      clearTimeout(noticeTimer.current);
+      noticeTimer.current = null;
+    }
+    setNotice(null);
+    return ++openRequestRef.current;
+  }, []);
+
+  /** 파일 하나를 연다. 그사이 다른 것을 열었으면 false. 열지 못하면 던진다. */
+  const openTarget = useCallback(
+    async (target: string, requestId: number) => {
+      await checkpointPosition();
+      await applyPlaybackPrefs();
+      if (requestId !== openRequestRef.current) return false;
+      const openedAt = Date.now();
+      const result = await window.offcut.mpv.open(target);
+      if (requestId !== openRequestRef.current || result.stale) return false;
+
+      // 폴더 목록은 사용자가 직접 지우거나 다른 폴더를 열 때만 바뀐다.
+      addRecent(target);
+      void settleMedia(requestId, result.loadId, usePlayerStore.getState().filename ?? target, openedAt);
+      // 이전 파일의 화면 조정(회전/비율/줌)이 다음 파일에 남지 않게 리셋.
+      await Promise.allSettled([
+        window.offcut.mpv.setProperty('video-rotate', 0),
+        window.offcut.mpv.setProperty('video-aspect-override', '-1'),
+        window.offcut.mpv.setProperty('video-zoom', 0),
+      ]);
+      return true;
+    },
+    [addRecent, checkpointPosition, settleMedia],
+  );
+
+  const performOpen = useCallback(
+    async (path?: string) => {
+      const requestId = beginOpen();
+      let target: string | null = path ?? null;
+      try {
+        target ??= await window.offcut.openVideoDialog({ secret: useSettingsStore.getState().secret });
+        if (!target || requestId !== openRequestRef.current) return;
+        await openTarget(target, requestId);
+      } catch (e) {
+        if (requestId !== openRequestRef.current) return;
+        const failed = target;
+        showFailure(
+          '영상을 열지 못했어요',
+          e,
+          failed ? () => void performOpenRef.current(failed) : undefined,
+        );
+      }
+    },
+    [beginOpen, openTarget],
   );
 
   const performOpenRef = useRef(performOpen);
@@ -425,46 +453,60 @@ export default function App() {
   useEffect(() => {
     const last = lastFileRef.current;
     if (!engineError?.startsWith('mpv가') || !last) return;
-    showFailure('재생이 멈췄어요', engineError, () => void performOpenRef.current(last, true));
+    showFailure('재생이 멈췄어요', engineError, () => void performOpenRef.current(last));
   }, [engineError]);
 
-  // 대화상자/최근 항목/드롭/OS 파일은 기존 폴더 재생목록과 독립적이다.
-  const openStandaloneFile = useCallback(
-    (path?: string) => performOpen(path, false),
-    [performOpen],
-  );
-  // 폴더 탭 및 자동 다음 파일은 현재 재생목록을 유지한다.
-  const openPlaylistFile = useCallback(
-    (path: string) => performOpen(path, true),
-    [performOpen],
-  );
-
   const openFolder = useCallback(async () => {
-    const requestId = ++openRequestRef.current;
+    const requestId = beginOpen();
     try {
-      if (noticeTimer.current) {
-        clearTimeout(noticeTimer.current);
-        noticeTimer.current = null;
-      }
-      setNotice(null);
-      const r = await window.offcut.openFolder();
+      const r = await window.offcut.openFolder({ secret: useSettingsStore.getState().secret });
       if (!r || requestId !== openRequestRef.current) return;
       if (r.files.length === 0) {
         setNotice({ kind: 'info', text: '이 폴더에 재생 가능한 영상이 없습니다' });
         return;
       }
-      usePlaylistStore.getState().setPlaylist(r.folder, r.files);
-      await performOpen(r.files[0], true, requestId);
+      // 영상이 실제로 열린 뒤에 목록을 바꾼다. 첫 파일이 손상됐으면 다음 파일로 시도한다.
+      let failure: unknown = null;
+      for (const file of r.files.slice(0, FOLDER_OPEN_TRIES)) {
+        try {
+          if (!(await openTarget(file, requestId))) return;
+          usePlaylistStore.getState().setPlaylist(r.folder, r.files);
+          return;
+        } catch (e) {
+          if (requestId !== openRequestRef.current) return;
+          failure ??= e;
+        }
+      }
+      showFailure('폴더의 영상을 열지 못했어요', failure);
     } catch (e) {
       if (requestId === openRequestRef.current) showFailure('폴더를 열지 못했어요', e);
     }
-  }, [performOpen]);
+  }, [beginOpen, openTarget]);
+
+  /** 목록에서 흐리게 보이는 파일을 눌렀을 때: 그새 돌아왔는지 보고, 돌아왔으면 연다. */
+  const openPlaylistFile = useCallback(
+    async (path: string) => {
+      const isMissing = () => usePlaylistStore.getState().missing.has(normPath(path));
+      if (isMissing()) {
+        await rescanPlaylist();
+        if (isMissing()) {
+          showTransient(
+            { kind: 'info', text: '지금 찾을 수 없는 영상이에요. 드라이브 연결이나 파일 위치를 확인해 주세요.' },
+            4000,
+          );
+          return;
+        }
+      }
+      await performOpen(path);
+    },
+    [performOpen, rescanPlaylist, showTransient],
+  );
 
   const handleDropError = useCallback(
     (message: string) => showFailure('끌어다 놓은 파일을 열 수 없어요', message),
     [],
   );
-  const dragOver = useDragDrop(!overlayOpen, openStandaloneFile, handleDropError);
+  const dragOver = useDragDrop(!overlayOpen, performOpen, handleDropError);
   useEffect(() => {
     void window.offcut.video.setOverlayActive(overlayOpen || dragOver);
   }, [overlayOpen, dragOver]);
@@ -476,6 +518,7 @@ export default function App() {
       addCapture({
         videoPath: r.videoPath,
         videoId: r.videoId,
+        stamp: r.stamp,
         path: r.path,
         time: r.time,
         frame: r.frame,
@@ -665,8 +708,8 @@ export default function App() {
     const s = usePlayerStore.getState();
     if (!s.filename) return;
     // Only this video's captures become markers.
-    const mediaKey = currentMediaKey(s.videoId, s.filename);
-    const captures = useCaptureStore.getState().captures.filter((c) => matchesMedia(c, mediaKey));
+    const media = currentMedia(s);
+    const captures = useCaptureStore.getState().captures.filter((c) => matchesMedia(c, media));
     if (captures.length === 0) {
       setNotice({ kind: 'info', text: '내보낼 캡처가 없습니다. S 키로 먼저 캡처하세요.' });
       return;
@@ -694,6 +737,7 @@ export default function App() {
     useNotesStore.getState().add({
       videoPath: s.filename,
       videoId: s.videoId,
+      stamp: s.videoStamp,
       time: s.position,
       frame,
       text: '',
@@ -705,8 +749,8 @@ export default function App() {
     async (format: NoteExportFormat) => {
       const s = usePlayerStore.getState();
       if (!s.filename) return;
-      const mediaKey = currentMediaKey(s.videoId, s.filename);
-      const notes = useNotesStore.getState().notes.filter((n) => matchesMedia(n, mediaKey));
+      const media = currentMedia(s);
+      const notes = useNotesStore.getState().notes.filter((n) => matchesMedia(n, media));
       if (notes.length === 0) {
         setNotice({ kind: 'info', text: '내보낼 메모가 없습니다.' });
         return;
@@ -755,18 +799,18 @@ export default function App() {
     const mode = useSettingsStore.getState().playMode;
     if (mode === 'none' || mode === 'loop-one') return;
     if (usePlayerStore.getState().loopAB) return; // A-B 루프 중엔 진행 금지
-    const { files } = usePlaylistStore.getState();
+    const playlist = usePlaylistStore.getState();
     const cur = usePlayerStore.getState().filename;
     if (!cur) return;
-    const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase();
-    const idx = files.findIndex((f) => norm(f) === norm(cur));
-    if (idx >= 0 && idx + 1 < files.length) {
-      void openPlaylistFile(files[idx + 1]);
+    const next = neighborOf(playlist, cur, 1);
+    if (next) {
+      void openPlaylistFile(next);
       return;
     }
     if (mode === 'loop-all') {
-      if (files.length > 0 && idx >= 0) {
-        void openPlaylistFile(files[0]);
+      const first = playlist.files.find((f) => !playlist.missing.has(normPath(f)));
+      if (first && playlist.files.some((f) => normPath(f) === normPath(cur))) {
+        void openPlaylistFile(first);
         return;
       }
       // 재생목록 없이 단일 파일 → 처음부터 재생.
@@ -838,17 +882,17 @@ export default function App() {
     if (overlayOpen || !pendingOpen.current) return;
     const next = pendingOpen.current;
     pendingOpen.current = null;
-    void openStandaloneFile(next);
-  }, [overlayOpen, openStandaloneFile]);
+    void performOpen(next);
+  }, [overlayOpen, performOpen]);
   useEffect(() => {
     const off = window.offcut.app.onOpenFile((p) => {
       if (overlayOpenRef.current) pendingOpen.current = p;
-      else void openStandaloneFile(p);
+      else void performOpen(p);
     });
     // 구독 등록 후 준비 신고 → main이 대기 중이던 argv 파일을 흘려보낸다.
     window.offcut.app.rendererReady();
     return off;
-  }, [openStandaloneFile]);
+  }, [performOpen]);
 
   // ---- Video click interactions ----
   // The mpv child window is click-through (setIgnoreMouseEvents), so these fire
@@ -898,9 +942,10 @@ export default function App() {
         return;
       }
       if (action === 'loadSub') {
-        window.offcut.openSubtitle().then((p) => {
-          if (p) window.offcut.mpv.command('addSub', p);
-        });
+        window.offcut
+          .openSubtitle({ secret: useSettingsStore.getState().secret })
+          .then((p) => (p ? window.offcut.mpv.command('addSub', p) : undefined))
+          .catch((e) => showFailure('자막을 열지 못했어요', e));
         return;
       }
       if (action.startsWith('subdelay:')) {
@@ -978,7 +1023,7 @@ export default function App() {
           window.offcut.window.toggleFullscreen();
           break;
         case 'open':
-          openStandaloneFile();
+          performOpen();
           break;
       }
     });
@@ -991,14 +1036,14 @@ export default function App() {
     handleExtractClip,
     handleExportClip,
     handleExportGif,
-    openStandaloneFile,
+    performOpen,
     adjustDelay,
   ]);
 
   // ---- Keyboard ----
   useKeyBindings({
     enabled: !overlayOpen,
-    onOpenFile: () => openStandaloneFile(),
+    onOpenFile: () => performOpen(),
     onCapture: handleCapture,
     onToggleHelp: () => setHelpOpen((o) => !o),
     onSetInPoint: handleSetIn,
@@ -1035,7 +1080,7 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             data-open-file
-            onClick={() => openStandaloneFile()}
+            onClick={() => performOpen()}
             className="text-xs px-3 py-1 rounded bg-accent hover:bg-accent-hover text-black font-semibold"
             title="열기 (Ctrl+O)"
           >
@@ -1056,7 +1101,7 @@ export default function App() {
           >
             용량 ↓
           </button>
-          <RecentFilesMenu onOpen={openStandaloneFile} />
+          <RecentFilesMenu onOpen={performOpen} />
           <button
             onClick={handleTogglePin}
             className={`text-xs px-2 py-1 rounded transition ${
@@ -1088,8 +1133,8 @@ export default function App() {
         <main className="flex-1 min-w-0 relative bg-black">
           {!filename ? (
             <StartScreen
-              onOpenDialog={() => openStandaloneFile()}
-              onOpenFile={openStandaloneFile}
+              onOpenDialog={() => performOpen()}
+              onOpenFile={performOpen}
               onOpenUpdates={openUpdatesManually}
             />
           ) : (
@@ -1117,6 +1162,8 @@ export default function App() {
           />
         )}
       </div>
+
+      <SaveWarning className="shrink-0 border-x-0 rounded-none" />
 
       <div
         ref={controlbarRef}

@@ -46,6 +46,8 @@ export const EMPTY_UPDATE_VIEW: UpdateView<never> = {
 
 export function createUpdateSession<Failure>({ initialCheck = null, api, onChange, onOpenFailure, describe }: Options<Failure>) {
   let alive = true;
+  /** 사용자가 설정을 바꿀 때마다 늘어난다. 그 전에 보낸 요청이 들고 온 옛 설정은 쓰지 않는다. */
+  let prefsVersion = 0;
   let view: UpdateView<Failure> = {
     ...EMPTY_UPDATE_VIEW,
     prefs: initialCheck?.prefs ?? null,
@@ -57,37 +59,39 @@ export function createUpdateSession<Failure>({ initialCheck = null, api, onChang
     onChange(view);
   };
 
+  const freshPrefs = (askedAt: number, prefs: UpdatePrefs) =>
+    askedAt === prefsVersion || !view.prefs ? prefs : view.prefs;
+  const changePrefs = async (save: () => Promise<UpdatePrefs>) => {
+    prefsVersion += 1;
+    const prefs = await save();
+    set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
+  };
+
   return {
     async loadInfo() {
+      const askedAt = prefsVersion;
       set({ info: null, infoFailed: false });
       try {
         const info = await api.info();
-        set({ info, prefs: info.prefs });
+        const prefs = freshPrefs(askedAt, info.prefs);
+        set({ info: { ...info, prefs }, prefs });
       } catch {
         set({ infoFailed: true });
       }
     },
     async runCheck() {
+      const askedAt = prefsVersion;
       set({ check: { state: 'checking' } });
       try {
         const response = await api.check();
-        set({ check: { state: 'done', response }, prefs: response.prefs });
+        set({ check: { state: 'done', response }, prefs: freshPrefs(askedAt, response.prefs) });
       } catch (e) {
         set({ check: { state: 'failed', failure: describe(e) } });
       }
     },
-    async setAutoCheck(enabled: boolean) {
-      const prefs = await api.setAutoCheck(enabled);
-      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
-    },
-    async snooze() {
-      const prefs = await api.snooze();
-      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
-    },
-    async skipVersion(version: string | null) {
-      const prefs = await api.skipVersion(version);
-      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
-    },
+    setAutoCheck: (enabled: boolean) => changePrefs(() => api.setAutoCheck(enabled)),
+    snooze: () => changePrefs(() => api.snooze()),
+    skipVersion: (version: string | null) => changePrefs(() => api.skipVersion(version)),
     async openReleases() {
       set({ alreadyOpened: false });
       try {

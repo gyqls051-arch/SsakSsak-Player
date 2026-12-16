@@ -1,6 +1,8 @@
 export interface FailureInfo {
   cause: string;
   remedy: string;
+  /** 되돌리지 못한 이전 파일이나 덜 쓴 파일이 남아 있는 위치. 접지 않고 보여 준다. */
+  leftover?: { label: string; path: string };
   /** 접어 두는 기술 정보 (원문). */
   detail: string;
 }
@@ -48,6 +50,19 @@ const RULES: Array<[RegExp, string, string]> = [
   ],
 ];
 
+const LEFTOVERS: Array<[RegExp, string]> = [
+  [/이 파일에 그대로 있습니다: (.+)$/m, '이전 파일은 이 이름으로 남아 있어요. 지우지 말고 원래 이름으로 바꿔 주세요.'],
+  [/이 위치에 남은 파일을 확인해 주세요: (.+)$/m, '덜 저장된 파일이 남아 있어요. 확인한 뒤 지워 주세요.'],
+];
+
+function findLeftover(detail: string): Pick<FailureInfo, 'leftover'> {
+  for (const [pattern, label] of LEFTOVERS) {
+    const path = pattern.exec(detail)?.[1];
+    if (path) return { leftover: { label, path } };
+  }
+  return {};
+}
+
 export function rawMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return text.replace(/^Error invoking remote method '[^']*':\s*(?:\w*Error:\s*)?/, '');
@@ -57,12 +72,13 @@ export function rawMessage(error: unknown): string {
 export function describeFailure(error: unknown): FailureInfo {
   const detail = rawMessage(error);
   const rule = RULES.find(([pattern]) => pattern.test(detail));
-  if (rule) return { cause: rule[1], remedy: rule[2], detail };
+  if (rule) return { cause: rule[1], remedy: rule[2], ...findLeftover(detail), detail };
   // 앱이 직접 쓴 한 줄짜리 한국어 안내는 그대로 원인으로 보여 준다.
   const ownMessage = /^[^\n]{1,120}$/.test(detail) && /[가-힣]/.test(detail);
   return {
     cause: ownMessage ? `${detail.replace(/[.\s]+$/, '')}.` : '정확한 원인을 알아내지 못했어요.',
     remedy: '다시 시도해 보고, 계속되면 앱을 다시 실행해 주세요.',
+    ...findLeftover(detail),
     detail,
   };
 }

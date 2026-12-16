@@ -151,3 +151,10 @@ test('업데이트 안내 문구: 버전 변화 · 태그 · 릴리스 노트와
   assert.match(text, /재생 안정성 수정\n자막 표시 개선/);
   assert.match(text, /자동 업데이트 확인이 꺼져 있습니다/);
 });
+
+test('공개 순서: 저장소의 version.json 이 아직 만들지 않은 버전을 알리지 않는다', () => {
+  const root = path.join(__dirname, '..');
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
+  const result = decideUpdate(read('package.json').version, read('version.json'));
+  assert.equal(result.kind, 'uptodate');
+});

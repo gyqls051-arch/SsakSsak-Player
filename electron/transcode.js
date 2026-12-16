@@ -358,7 +358,8 @@ class TranscodeJob {
           this.usedEncoder = enc;
           this.committing = true;
           this.onCommitting?.();
-          commitOutput(this.tempOutput, { path: this.output, replace: this.replace })
+          this.target = { path: this.output, replace: this.replace };
+          commitOutput(this.tempOutput, this.target)
             .then((saved) => resolveOnce(recordGeneratedPath(saved)))
             .catch((error) => void rejectOnce(error));
         } else {

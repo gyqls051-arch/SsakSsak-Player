@@ -5,9 +5,10 @@ import FolderTab from './FolderTab';
 import NotesTab, { type NoteExportFormat } from './NotesTab';
 import { useCaptureStore, type Capture } from '../store/captureStore';
 import { usePlaylistStore } from '../store/playlistStore';
-import { usePlayerStore } from '../store/playerStore';
+import { useCurrentMedia } from '../store/playerStore';
 import { useNotesStore } from '../store/notesStore';
-import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
+import { useSettingsStore } from '../store/settingsStore';
+import { matchesMedia } from '../utils/mediaIdentity';
 
 interface Props {
   onPreviewCapture: (c: Capture) => void;
@@ -40,15 +41,14 @@ export default function SidePanel({
   onExportNotes,
 }: Props) {
   const [tab, setTab] = useState<Tab>('info');
-  const filename = usePlayerStore((s) => s.filename);
-  const videoId = usePlayerStore((s) => s.videoId);
-  const mediaKey = currentMediaKey(videoId, filename);
+  const media = useCurrentMedia();
   const captureCount = useCaptureStore(
-    (s) => s.captures.filter((c) => matchesMedia(c, mediaKey)).length,
+    (s) => s.captures.filter((c) => matchesMedia(c, media)).length,
   );
-  const noteCount = useNotesStore((s) => s.notes.filter((n) => matchesMedia(n, mediaKey)).length);
+  const noteCount = useNotesStore((s) => s.notes.filter((n) => matchesMedia(n, media)).length);
   const lastAddedNote = useNotesStore((s) => s.lastAddedId);
   const folder = usePlaylistStore((s) => s.folder);
+  const secret = useSettingsStore((s) => s.secret);
 
   // Jump to the folder tab whenever a folder is loaded.
   useEffect(() => {
@@ -108,11 +108,17 @@ export default function SidePanel({
           </button>
         ))}
       </div>
+      {secret && tab !== 'info' && (
+        <p role="status" className="px-3 py-2 text-[11px] leading-relaxed text-white/70 border-b border-white/5">
+          시크릿 모드예요. {tab === 'folder' ? '폴더 목록은' : tab === 'notes' ? '새 메모는' : '새 캡처 목록은'} 저장하지 않아서
+          앱을 끄면 사라져요.{tab === 'captures' && ' 캡처한 이미지 파일은 캡처 폴더에 남아요.'}
+        </p>
+      )}
       <div
         id="side-panel"
         role="tabpanel"
         aria-labelledby={`side-tab-${tab}`}
-        className="flex-1 overflow-hidden"
+        className="flex-1 min-h-0 overflow-hidden"
       >
         {tab === 'info' && <InfoTab />}
         {tab === 'notes' && <NotesTab onAddNote={onAddNote} onExportNotes={onExportNotes} />}

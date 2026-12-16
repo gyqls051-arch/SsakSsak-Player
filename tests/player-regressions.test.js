@@ -11,20 +11,17 @@ const mpvSource = fs.readFileSync(path.join(root, 'electron', 'mpv-controller.js
 const windowsSource = fs.readFileSync(path.join(root, 'electron', 'windows.js'), 'utf8');
 const autoHideSource = fs.readFileSync(path.join(root, 'src', 'hooks', 'useAutoHideUI.ts'), 'utf8');
 
-test('P1: 독립 파일 열기가 성공한 뒤에만 기존 폴더 재생목록을 비운다', () => {
-  const start = appSource.indexOf('const performOpen = useCallback(');
+test('P1: 파일 하나를 열어도 폴더 목록을 지우지 않고, 폴더는 열기에 성공한 뒤에만 바꾼다', () => {
+  const start = appSource.indexOf('const openTarget = useCallback(');
   const end = appSource.indexOf('const performOpenRef = useRef(performOpen);');
   assert.ok(start >= 0 && end > start);
-  const performOpen = appSource.slice(start, end);
-  const openCall = performOpen.indexOf('const result = await window.offcut.mpv.open(target);');
-  const clearCall = performOpen.indexOf('if (!preservePlaylist) usePlaylistStore.getState().clear();');
-  assert.ok(openCall > 0, 'performOpen 의 mpv.open 호출을 찾는다');
-  assert.ok(clearCall > openCall, '열기 성공 확인 전에 목록을 비우면 안 된다');
-  assert.equal(
-    performOpen.slice(0, openCall).includes('usePlaylistStore.getState().clear()'),
-    false,
-    'mpv.open 이전에는 어떤 목록 삭제도 없어야 한다',
-  );
+  const opening = appSource.slice(start, end);
+  assert.ok(opening.includes('await window.offcut.mpv.open(target)'), 'mpv.open 호출을 찾는다');
+  assert.equal(/usePlaylistStore|setPlaylist|\.clear\(\)/.test(opening), false, '목록은 사용자가 직접 지울 때만 지운다');
+  const folder = appSource.slice(appSource.indexOf('const openFolder = useCallback('), appSource.indexOf('const openPlaylistFile = useCallback('));
+  const openCall = folder.indexOf('await openTarget(file, requestId)');
+  const setCall = folder.indexOf('setPlaylist(');
+  assert.ok(openCall > 0 && setCall > openCall, '열기에 성공한 뒤에만 목록을 바꾼다');
 });
 
 test('P2: 파일을 바꾸기 직전 현재 위치를 저장하고 저장된 재생 설정을 먼저 적용한다', () => {
@@ -47,15 +44,15 @@ test('P5: 사라진 캡처 파일은 오류 표시를 하고 드래그 실패를
 });
 
 test('P4: 내용이 같으면 새 경로로 다시 연결하고, 같은 경로의 예전 기록은 확인 없이 붙이지 않는다', () => {
-  const start = appSource.indexOf('const reconcileMediaIdentity = useCallback(');
+  // 동작은 review-fixes-ui.test.js 가 실제 저장소로 확인한다. 여기서는 화면이 그 규칙만 쓰는지 본다.
+  const start = appSource.indexOf('const settleMedia = useCallback(');
   const end = appSource.indexOf('// ---- Handlers ----');
   assert.ok(start >= 0 && end > start);
-  const reconcile = appSource.slice(start, end);
-  assert.ok(reconcile.indexOf('relinkVideo(target, videoId, videoId)') >= 0);
-  const confirmGate = reconcile.indexOf('if (!ok) return;');
-  const legacyClaim = reconcile.indexOf('claimLegacyVideo(target, videoId)');
-  assert.ok(confirmGate > 0, '같은 경로 기록은 사용자 확인을 거친다');
-  assert.ok(legacyClaim > confirmGate, '확인 전에 예전 기록을 현재 영상 것으로 바꾸면 안 된다');
+  const settle = appSource.slice(start, end);
+  assert.match(settle, /await reconcileRecords\(\{/);
+  assert.match(settle, /compare: \(previous\) => window\.offcut\.compareMedia\(previous\)/);
+  assert.match(settle, /askConfirm\(/);
+  assert.equal(appSource.includes('.relink('), false, '확인을 거치지 않고 직접 옮기지 않는다');
 });
 
 test('P6: mpv 임베딩 창은 Chromium 이 덧칠하지 않도록 투명하게 만든다', () => {

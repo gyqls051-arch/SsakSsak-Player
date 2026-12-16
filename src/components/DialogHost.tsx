@@ -40,7 +40,7 @@ export default function DialogHost({ suspended }: Props) {
                 {failure.title}
               </h2>
               <div id="failure-body">
-                <FailureDetail cause={failure.cause} remedy={failure.remedy} detail={failure.detail} />
+                <FailureDetail {...failure} />
               </div>
             </div>
             <div className="flex justify-end gap-2 px-5 py-3 border-t border-white/5">

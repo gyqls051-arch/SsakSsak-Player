@@ -4,7 +4,10 @@ declare global {
   interface MpvStatus {
     loadId: number;
     filename: string | null;
+    /** 크기와 표본으로 만든 후보 식별값. 아직 읽는 중이거나 못 읽었으면 null. */
     videoId: string | null;
+    /** 파일의 수정 시각(ms). 같은 경로의 파일이 바뀌었는지 볼 때 쓴다. */
+    videoStamp: number | null;
     duration: number;
     position: number;
     paused: boolean;
@@ -20,6 +23,7 @@ declare global {
     path: string;
     videoPath: string;
     videoId: string | null;
+    stamp: number | null;
     time: number;
     frame: number | null;
   }
@@ -60,6 +64,8 @@ declare global {
     path: string;
     /** 작업하는 사이 같은 이름의 파일이 생겨 다른 이름으로 저장했으면 true. */
     renamed: boolean;
+    /** 교체하려던 이전 파일을 제자리로 돌려놓지 못했을 때, 그 파일이 지금 있는 위치. */
+    backup?: string;
   }
 
   interface TranscodePreset {
@@ -132,10 +138,13 @@ declare global {
   }
 
   interface OffcutAPI {
-    openVideoDialog: () => Promise<string | null>;
-    openSubtitle: () => Promise<string | null>;
-    openFolder: () => Promise<{ folder: string; files: string[] } | null>;
-    reopenPlaylist: (folder: string) => Promise<{ folder: string; files: string[] }>;
+    openVideoDialog: (opts?: { secret: boolean }) => Promise<string | null>;
+    openSubtitle: (opts?: { secret: boolean }) => Promise<string | null>;
+    openFolder: (opts?: { secret: boolean }) => Promise<{ folder: string; files: string[] } | null>;
+    /** 폴더에 지금 있는 영상. 폴더를 읽을 수 없으면 null. */
+    scanPlaylist: (folder: string) => Promise<string[] | null>;
+    /** 재생 중인 영상이 예전 기록을 남긴 파일과 끝까지 같은 내용인지. */
+    compareMedia: (previous: { path: string; videoId: string | null; stamp: number | null }) => Promise<'same' | 'different' | 'missing' | 'unknown'>;
     chooseDirectory: (defaultPath?: string) => Promise<string | null>;
     saveFileDialog: (opts?: {
       title?: string;
@@ -143,7 +152,8 @@ declare global {
       filters?: Array<{ name: string; extensions: string[] }>;
     }) => Promise<string | null>;
     mpv: {
-      open: (filePath: string) => Promise<{ loadId: number; stale: boolean; videoId?: string | null }>;
+      open: (filePath: string) => Promise<{ loadId: number; stale: boolean }>;
+      identity: (loadId: number) => Promise<{ videoId: string; stamp: number } | null>;
       command: (cmd: string, ...args: unknown[]) => Promise<unknown>;
       getTracks: () => Promise<
         Array<{
@@ -179,7 +189,9 @@ declare global {
       presets: () => Promise<TranscodePreset[]>;
       start: (
         params: TranscodeStartParams,
-      ) => Promise<{ jobId: string; output: string; renamed: boolean } | { cancelled: true }>;
+      ) => Promise<
+        { jobId: string; output: string; renamed: boolean; backup?: string } | { cancelled: true }
+      >;
       /** 취소가 받아들여졌으면 true. 이미 저장 중이거나 끝났으면 false. */
       cancel: () => Promise<boolean>;
       onProgress: (handler: (data: TranscodeProgress) => void) => () => void;

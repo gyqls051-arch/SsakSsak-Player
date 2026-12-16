@@ -1,3 +1,6 @@
+import { useSettingsStore } from '../store/settingsStore';
+import { normPath, type MediaRef } from './mediaIdentity';
+
 const KEY = 'offcut.player.positions';
 const MAX_ENTRIES = 200;
 const MIN_RESUME_SEC = 30; // 이보다 앞이면 저장/복원 안 함
@@ -7,14 +10,12 @@ export interface SavedPosition {
   position: number;
   duration: number;
   updatedAt: number;
+  /** 어느 파일에서 남긴 위치인지. 예전 버전의 기록에는 없다. */
+  videoId?: string | null;
+  stamp?: number | null;
 }
 
 type PositionMap = Record<string, SavedPosition>;
-
-// mpv가 경로 구분자를 바꿔 돌려줄 수 있으므로 키를 정규화해 비교한다.
-function normKey(p: string): string {
-  return p.replace(/\//g, '\\').toLowerCase();
-}
 
 function load(): PositionMap {
   try {
@@ -35,10 +36,11 @@ function persist(map: PositionMap) {
   }
 }
 
-export function savePosition(path: string, position: number, duration: number): void {
-  if (!path || !Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return;
+export function savePosition(media: MediaRef, position: number, duration: number): void {
+  if (useSettingsStore.getState().secret) return; // 시크릿 모드에서는 아무 기록도 남기지 않는다
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return;
   const map = load();
-  const k = normKey(path);
+  const k = normPath(media.path);
   if (position < MIN_RESUME_SEC || position > duration - TAIL_GUARD_SEC) {
     // 앞부분이거나 끝까지 본 파일은 기록을 남기지 않는다 (있던 기록도 삭제).
     if (map[k]) {
@@ -47,7 +49,7 @@ export function savePosition(path: string, position: number, duration: number): 
     }
     return;
   }
-  map[k] = { position, duration, updatedAt: Date.now() };
+  map[k] = { position, duration, updatedAt: Date.now(), videoId: media.videoId, stamp: media.stamp };
   // LRU 캡: 오래된 항목부터 제거.
   const keys = Object.keys(map);
   if (keys.length > MAX_ENTRIES) {
@@ -59,14 +61,21 @@ export function savePosition(path: string, position: number, duration: number): 
   persist(map);
 }
 
+/** 이 경로에 남아 있는 위치. 지금 파일의 것인지는 fitsMedia 로 확인한 뒤에 쓴다. */
 export function lookupPosition(path: string): SavedPosition | null {
-  if (!path) return null;
-  return load()[normKey(path)] ?? null;
+  return load()[normPath(path)] ?? null;
+}
+
+/** 저장된 위치가 지금 파일에서 남긴 것인지. 같은 경로에 다른 영상이 놓였으면 false. */
+export function fitsMedia(saved: SavedPosition, media: MediaRef, duration: number): boolean {
+  if (saved.videoId) return saved.videoId === media.videoId && saved.stamp === media.stamp;
+  // 식별값이 없는 예전 기록은 영상 길이로만 확인할 수 있다.
+  return Math.abs(saved.duration - duration) < 1;
 }
 
 export function removePosition(path: string): void {
   const map = load();
-  const k = normKey(path);
+  const k = normPath(path);
   if (map[k]) {
     delete map[k];
     persist(map);

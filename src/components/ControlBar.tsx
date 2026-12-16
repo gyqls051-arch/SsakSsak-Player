@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { usePlayerStore } from '../store/playerStore';
+import { useCurrentMedia, usePlayerStore } from '../store/playerStore';
 import { useSettingsStore, type PlayMode } from '../store/settingsStore';
 import { useCaptureStore } from '../store/captureStore';
 import { useNotesStore } from '../store/notesStore';
@@ -9,7 +9,7 @@ import { useSeekThumbnail } from '../hooks/useSeekThumbnail';
 import { useWaveform } from '../hooks/useWaveform';
 import { useAccentColor } from '../hooks/useAccentColor';
 import { setSpeed as setPlaybackSpeed, setVolume as setPlaybackVolume, toggleMute } from '../utils/playbackCommands';
-import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
+import { matchesMedia } from '../utils/mediaIdentity';
 
 function snapSpeed(value: number): number {
   let nearest = SPEED_STEPS[0];
@@ -69,7 +69,6 @@ export default function ControlBar({
 }: Props) {
   const {
     filename,
-    videoId,
     paused,
     position,
     duration,
@@ -84,11 +83,11 @@ export default function ControlBar({
   const playMode = useSettingsStore((s) => s.playMode);
   const cyclePlayMode = useSettingsStore((s) => s.cyclePlayMode);
   const allCaptures = useCaptureStore((s) => s.captures);
-  const mediaKey = currentMediaKey(videoId, filename);
+  const media = useCurrentMedia();
   // Only this video's captures appear as seekbar markers.
-  const captures = mediaKey ? allCaptures.filter((c) => matchesMedia(c, mediaKey)) : [];
+  const captures = media ? allCaptures.filter((c) => matchesMedia(c, media)) : [];
   const allNotes = useNotesStore((s) => s.notes);
-  const notes = mediaKey ? allNotes.filter((n) => matchesMedia(n, mediaKey)) : [];
+  const notes = media ? allNotes.filter((n) => matchesMedia(n, media)) : [];
   const seekRef = useRef<HTMLDivElement>(null);
   const scrubRef = useRef<{
     pointerId: number;

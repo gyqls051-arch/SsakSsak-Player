@@ -170,6 +170,54 @@ async function placeExclusive(source, finalPath, shouldStop) {
   }
 }
 
+// 복사를 시작하기 전에 자리가 있는지 본다. 알 수 없는 드라이브에서는 그대로 시도한다.
+async function assertFreeSpace(input, finalPath) {
+  let free;
+  let size;
+  try {
+    const fsInfo = await fs.promises.statfs(path.dirname(finalPath), { bigint: true });
+    free = fsInfo.bavail * fsInfo.bsize;
+    ({ size } = await input.stat({ bigint: true }));
+  } catch {
+    return;
+  }
+  if (free < size) {
+    throw Object.assign(new Error('ENOSPC: 저장할 드라이브의 공간이 부족합니다'), { code: 'ENOSPC' });
+  }
+}
+
+/**
+ * 쓰다 만 내 파일을 지운다. 남의 파일을 지우지 않도록, 아무도 모르는 이름으로 먼저 옮기고
+ * 열어 둔 핸들과 같은 파일인지 확인한 뒤에만 지운다. 아니면 제자리로 돌려놓는다.
+ * 지우지 못해 남은 파일이 있으면 그 경로를, 깨끗하면 null 을 준다.
+ */
+async function discardMine(output, finalPath) {
+  const trash = createTempPath(finalPath);
+  const stamp = (st) => `${st.size}:${st.mtimeNs}:${st.birthtimeNs}`;
+  const sameAs = (mine, there) => there.isFile() && mine.ino !== 0n && mine.ino === there.ino && mine.dev === there.dev;
+  let wasMine;
+  try {
+    const [mine, there] = await Promise.all([output.stat({ bigint: true }), fs.promises.lstat(finalPath, { bigint: true })]);
+    wasMine = sameAs(mine, there);
+    if (!wasMine) return mine.ino === 0n ? finalPath : null; // 이미 다른 파일이다. 내 것은 이 이름에 없다
+    await fs.promises.rename(finalPath, trash);
+  } catch (error) {
+    return error.code === 'ENOENT' ? null : finalPath;
+  }
+  try {
+    const [mine, there] = await Promise.all([output.stat({ bigint: true }), fs.promises.lstat(trash, { bigint: true })]);
+    // 이름을 바꾸면 번호도 바뀌는 드라이브(FAT 계열)에서는 크기와 시각으로 한 번 더 본다.
+    if (sameAs(mine, there) || stamp(mine) === stamp(there)) {
+      await fs.promises.unlink(trash);
+      return null;
+    }
+    await fs.promises.link(trash, finalPath).then(() => fs.promises.unlink(trash));
+    return null;
+  } catch {
+    return trash;
+  }
+}
+
 /**
  * 하드 링크 대신: 'wx' 로 직접 만든 파일의 핸들에 끝까지 복사한다. 이름만 차지해 두고 나중에
  * rename 하면 그 사이에 들어온 남의 파일을 덮어쓰므로 그렇게 하지 않는다.
@@ -178,6 +226,7 @@ async function placeExclusive(source, finalPath, shouldStop) {
 async function copyExclusive(source, finalPath, shouldStop) {
   const input = await fs.promises.open(source, 'r');
   try {
+    await assertFreeSpace(input, finalPath);
     const output = await fs.promises.open(finalPath, 'wx');
     let written = 0;
     // 이 이름이 아직 내가 만들고 나만 쓴 파일인지. 다른 파일이면 EEXIST.
@@ -212,9 +261,10 @@ async function copyExclusive(source, finalPath, shouldStop) {
       // 복사하는 사이 다른 앱이 이 이름을 가져갔으면 그 파일은 두고 다른 이름으로 저장하게 한다.
       await assertMine();
     } catch (error) {
-      // 확인한 직후에도 이름의 주인이 바뀔 수 있어 경로로는 지우지 않는다.
-      // 덜 쓴 파일을 남기고 위치를 알리는 편이 남의 파일을 지우는 것보다 낫다.
-      if (error.code !== 'EEXIST') error.message += `\n이 위치에 남은 파일을 확인해 주세요: ${finalPath}`;
+      if (error.code !== 'EEXIST') {
+        const left = await discardMine(output, finalPath);
+        if (left) error.message += `\n이 위치에 남은 파일을 확인해 주세요: ${left}`;
+      }
       throw error;
     } finally {
       await output.close().catch(() => {});
@@ -246,7 +296,7 @@ async function commitTempFile(tempPath, finalPath, { replace = null } = {}) {
   try {
     await placeExclusive(tempPath, finalPath, () => state.isQuitting);
   } catch (error) {
-    if (aside) await putBack(aside, finalPath);
+    if (aside && !(await putBack(aside, finalPath))) throw withBackup(error, aside);
     throw error;
   }
   await fs.promises.unlink(tempPath).catch(() => {});
@@ -269,28 +319,42 @@ async function setAside(finalPath, replace) {
   let moved = null;
   try { moved = fileIdentity(aside); } catch { /* 폴더 · 링크로 바뀌었다 */ }
   if (moved === replace) return aside;
-  await putBack(aside, finalPath);
-  throw targetExistsError(finalPath);
+  const error = targetExistsError(finalPath);
+  throw (await putBack(aside, finalPath)) ? error : withBackup(error, aside);
 }
 
-// 원래 이름이 비어 있을 때만 되돌린다. 실패하면 비켜 둔 파일을 지우지 않고 위치를 알린다.
-// 그 이름을 다른 파일이 차지한 경우에는 EEXIST 를 유지해 결과를 다른 이름으로 저장하게 한다.
+/** 오류에 '이전 파일이 지금 어디 있는지'를 붙인다. 원래 오류 코드는 그대로 둔다. */
+function withBackup(error, backup) {
+  return Object.assign(error, {
+    backup,
+    message: `${error.message}\n이전 파일을 원래 이름으로 되돌리지 못했습니다. 이 파일에 그대로 있습니다: ${backup}`,
+  });
+}
+
+// 원래 이름이 비어 있을 때만 되돌린다. 되돌렸으면 true, 못 했으면 비켜 둔 파일을 그대로 두고 false.
 async function putBack(aside, finalPath) {
   try {
     await placeExclusive(aside, finalPath, () => false);
   } catch (error) {
-    throw Object.assign(
-      new Error(`이전 파일을 원래 이름으로 되돌리지 못했습니다. 이 파일에 그대로 있습니다: ${aside}`, { cause: error }),
-      { code: error.code === 'EEXIST' ? 'EEXIST' : undefined },
-    );
+    if (error.code === 'EEXIST') return false;
+    // 하드 링크가 없는 드라이브에 복사할 자리도 없다. 이름만 바꾸는 것은 자리가 필요 없다.
+    try {
+      if (await fs.promises.lstat(finalPath).then(() => true, (e) => e.code !== 'ENOENT')) return false;
+      await fs.promises.rename(aside, finalPath);
+      return true;
+    } catch {
+      return false;
+    }
   }
   await fs.promises.unlink(aside).catch(() => {});
+  return true;
 }
 
 /**
  * 완성된 결과를 저장하고 실제로 저장한 경로를 돌려준다.
  * 작업하는 사이 같은 이름의 파일이 생겼거나 바뀌었으면, 그 파일은 그대로 두고
  * 이름_2 처럼 비어 있는 이름으로 저장한다 (오래 걸린 결과를 버리지 않는다).
+ * 교체하려던 이전 파일이 제자리로 돌아가지 못했으면 그 위치를 target.backup 에 남긴다.
  */
 async function commitOutput(tempPath, target) {
   let candidate = target.path;
@@ -299,7 +363,10 @@ async function commitOutput(tempPath, target) {
     try {
       return await commitTempFile(tempPath, candidate, { replace });
     } catch (error) {
-      if (error?.code !== 'EEXIST' || attempt >= 9) throw error;
+      if (error?.backup) target.backup = error.backup;
+      if (error?.code !== 'EEXIST' || attempt >= 9) {
+        throw target.backup && !error.backup ? withBackup(error, target.backup) : error;
+      }
       candidate = uniquePath(target.path);
       replace = null;
     }
@@ -441,19 +508,35 @@ const ALLOWED_INPUT_EXTS = new Set([
   '.mp3', '.aac', '.m4a', '.wav', '.flac', '.opus', '.ogg',
 ]);
 
+const NAME_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 // List the playable video files directly inside a folder (non-recursive),
 // sorted naturally (so "2" sorts before "10"). Used by the folder/playlist view.
-function listVideoFiles(dir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+// 폴더를 읽지 못하면(드라이브 연결 끊김 등) 빈 목록으로 얼버무리지 않고 던진다.
+async function listVideoFiles(dir) {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
   return entries
     .filter((e) => e.isFile() && ALLOWED_INPUT_EXTS.has(path.extname(e.name).toLowerCase()))
     .map((e) => path.join(dir, e.name))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    .sort(NAME_ORDER.compare);
+}
+
+const SUBTITLE_EXTS = ['srt', 'ass', 'ssa', 'vtt', 'sub', 'sup'];
+
+/** 자막으로 열어도 되는 실제 파일인지 확인하고 정규화한 경로를 준다. */
+function validateSubtitleInput(value) {
+  let canonical;
+  try {
+    canonical = canonicalExistingPath(value);
+  } catch {
+    throw new Error('자막 파일을 찾을 수 없습니다');
+  }
+  if (!fs.statSync(canonical).isFile()) throw new Error('자막 경로가 파일이 아닙니다');
+  const ext = path.extname(canonical).slice(1).toLowerCase();
+  if (!SUBTITLE_EXTS.includes(ext)) {
+    throw new Error(`자막으로 열 수 있는 형식이 아닙니다 (${SUBTITLE_EXTS.join(' · ')})`);
+  }
+  return canonical;
 }
 
 // Extract the first playable media file from a process argv array. Used for
@@ -660,6 +743,8 @@ module.exports = {
   extractFileArg,
   validateMediaInput,
   listVideoFiles,
+  SUBTITLE_EXTS,
+  validateSubtitleInput,
   uniquePath,
   FF_PROTOCOL_WHITELIST,
   isPathInsideCaptureDir,
