@@ -73,9 +73,18 @@ test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 �
   assert.equal(build.nsis.shortcutName, '싹싹플레이어');
   assert.equal(build.nsis.uninstallDisplayName, '싹싹플레이어 ${version}');
   const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
-  assert.match(nsh, /!macro customHeader[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"/);
+  assert.equal(build.fileAssociations, undefined, '기본 파일 연결을 덮어쓰는 electron-builder fileAssociations 는 쓰지 않는다');
+  assert.match(
+    nsh,
+    /!macro customHeader[\s\S]*!pragma warning disable 6029[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"[\s\S]*!pragma warning default 6029/,
+  );
   assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*!insertmacro ssakMatchShortcutTarget "\$\{LINK\}" "\$appExe"[\s\S]*Delete "\$\{LINK\}"/);
   assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$DESKTOP\\싹싹김치 플레이어\.lnk"[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$SMPROGRAMS\\싹싹김치 플레이어\.lnk"/);
+  for (const ext of ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg']) {
+    assert.match(nsh, new RegExp(`!insertmacro ssakRegisterOpenWith "${ext}"`));
+    assert.match(nsh, new RegExp(`!insertmacro ssakUnregisterOpenWith "${ext}"`));
+  }
+  assert.doesNotMatch(nsh, /WriteRegStr\s+SHELL_CONTEXT\s+"Software\\Classes\\\.\$\{EXT\}"/);
   const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
   // 이 매크로가 있으면 기본 동작(RMDir /r $INSTDIR)은 !else 쪽이라 컴파일되지 않는다.
   assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
@@ -112,6 +121,7 @@ Var updated
 !macroend
 !define isUpdated \`"" isUpdated ""\`
 !define VERSION "0.3.1"
+Name "${PRODUCT}"
 !include "${path.join(root, 'build', 'installer.nsh')}"
 !insertmacro customHeader
 Section

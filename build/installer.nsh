@@ -69,9 +69,109 @@
 
 # productName 은 기존 설치 폴더 · 설정 폴더 · 실행 파일 이름을 유지하기 위해 그대로 두고,
 # 설치/제거 화면에 보이는 이름만 새 이름(싹싹플레이어)으로 덮어쓴다.
+# electron-builder 기본 템플릿이 먼저 Name 을 선언하므로 warning 6029(-WX 오류)를 해당 줄에서만 끈다.
 !macro customHeader
+  !pragma warning disable 6029
   Name "싹싹플레이어" "싹싹플레이어"
   BrandingText "싹싹플레이어 ${VERSION}"
+  !pragma warning default 6029
+!macroend
+
+# 파일 연결: electron-builder 의 fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다.
+# 앱 전용 ProgID(Ssgkimchi.SsakPlayer.<ext>)만 만들고 각 확장자의 OpenWithProgids 에만 등록한다.
+!ifndef BUILD_UNINSTALLER
+  !ifdef APP_ID
+    Var /GLOBAL ssakLegacyVideoFile
+  !endif
+!endif
+
+# $R0 의 명령 끝이 이 앱 실행 파일을 여는 모양인지 본다. 결과는 $R9("1" 또는 "0").
+!macro ssakCommandPointsToApp
+  StrCpy $R9 "0"
+
+  # …\싹싹김치 플레이어.exe "%1"
+  StrCpy $R1 "\${APP_EXECUTABLE_FILENAME} $\"%1$\""
+  StrLen $R2 $R0
+  StrLen $R3 $R1
+  IntOp $R4 $R2 - $R3
+  ${if} $R4 >= 0
+    StrCpy $R5 $R0 $R3 $R4
+    ${if} $R5 == $R1
+      StrCpy $R9 "1"
+    ${endif}
+  ${endif}
+
+  # …\싹싹김치 플레이어.exe" "%1"
+  StrCpy $R1 "\${APP_EXECUTABLE_FILENAME}$\" $\"%1$\""
+  StrLen $R3 $R1
+  IntOp $R4 $R2 - $R3
+  ${if} $R4 >= 0
+    StrCpy $R5 $R0 $R3 $R4
+    ${if} $R5 == $R1
+      StrCpy $R9 "1"
+    ${endif}
+  ${endif}
+!macroend
+
+# 이전 공개판(fileAssociations)이 남긴 generic "Video File" ProgID 를 안전하게 정리한다.
+# 다른 프로그램이 쓰는 "Video File" 이면 건드리지 않고, Windows UserChoice 도 건드리지 않는다.
+!macro ssakCleanLegacyExt EXT
+  ReadRegStr $R6 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  ${if} $R6 == "Video File"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  ${endif}
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Video File"
+!macroend
+
+!macro ssakCleanMarkedLegacyVideoFile
+  ${if} $ssakLegacyVideoFile == $installMode
+    ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\Video File\shell\open\command" ""
+    !insertmacro ssakCommandPointsToApp
+    ${if} $R0 == ""
+    ${orIf} $R9 == "1"
+      !insertmacro ssakCleanLegacyExt "mp4"
+      !insertmacro ssakCleanLegacyExt "mkv"
+      !insertmacro ssakCleanLegacyExt "mov"
+      !insertmacro ssakCleanLegacyExt "avi"
+      !insertmacro ssakCleanLegacyExt "webm"
+      !insertmacro ssakCleanLegacyExt "m4v"
+      !insertmacro ssakCleanLegacyExt "wmv"
+      !insertmacro ssakCleanLegacyExt "flv"
+      !insertmacro ssakCleanLegacyExt "ts"
+      !insertmacro ssakCleanLegacyExt "mts"
+      !insertmacro ssakCleanLegacyExt "m2ts"
+      !insertmacro ssakCleanLegacyExt "mpg"
+      !insertmacro ssakCleanLegacyExt "mpeg"
+    ${endif}
+    ${if} $R9 == "1"
+      DeleteRegKey SHELL_CONTEXT "Software\Classes\Video File"
+    ${endif}
+  ${endif}
+!macroend
+
+# 확장자 기본값은 쓰지 않고 OpenWithProgids 에만 등록한다.
+!macro ssakRegisterOpenWith EXT
+  WriteRegNone SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Ssgkimchi.SsakPlayer.${EXT}"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}" "" "동영상 파일"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}" "FriendlyAppName" "싹싹플레이어"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}\DefaultIcon" "" "$appExe,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}\shell" "" "open"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}\shell\open" "" "싹싹플레이어로 열기"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}\shell\open\command" "" "$\"$appExe$\" $\"%1$\""
+!macroend
+
+!macro ssakUnregisterOpenWith EXT
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Ssgkimchi.SsakPlayer.${EXT}"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}"
+!macroend
+
+!macro customInit
+  StrCpy $ssakLegacyVideoFile "0"
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\Video File\shell\open\command" ""
+  !insertmacro ssakCommandPointsToApp
+  ${if} $R9 == "1"
+    StrCpy $ssakLegacyVideoFile $installMode
+  ${endif}
 !macroend
 
 # 바로가기(.lnk)가 실제로 EXPECTED_EXE 를 가리킬 때만 OUT_FLAG 에 "1" 을 넣는다.
@@ -171,12 +271,45 @@
 !macroend
 
 !macro customInstall
+  !insertmacro ssakCleanMarkedLegacyVideoFile
+
+  !insertmacro ssakRegisterOpenWith "mp4"
+  !insertmacro ssakRegisterOpenWith "mkv"
+  !insertmacro ssakRegisterOpenWith "mov"
+  !insertmacro ssakRegisterOpenWith "avi"
+  !insertmacro ssakRegisterOpenWith "webm"
+  !insertmacro ssakRegisterOpenWith "m4v"
+  !insertmacro ssakRegisterOpenWith "wmv"
+  !insertmacro ssakRegisterOpenWith "flv"
+  !insertmacro ssakRegisterOpenWith "ts"
+  !insertmacro ssakRegisterOpenWith "mts"
+  !insertmacro ssakRegisterOpenWith "m2ts"
+  !insertmacro ssakRegisterOpenWith "mpg"
+  !insertmacro ssakRegisterOpenWith "mpeg"
+
   Push $R8
   StrCpy $R8 "0"
   !insertmacro ssakRemoveLegacyShortcut "$DESKTOP\싹싹김치 플레이어.lnk"
   !insertmacro ssakRemoveLegacyShortcut "$SMPROGRAMS\싹싹김치 플레이어.lnk"
-  ${if} $R8 == "1"
-    System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
-  ${endif}
   Pop $R8
+
+  System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
+!macroend
+
+!macro customUnInstall
+  !insertmacro ssakUnregisterOpenWith "mp4"
+  !insertmacro ssakUnregisterOpenWith "mkv"
+  !insertmacro ssakUnregisterOpenWith "mov"
+  !insertmacro ssakUnregisterOpenWith "avi"
+  !insertmacro ssakUnregisterOpenWith "webm"
+  !insertmacro ssakUnregisterOpenWith "m4v"
+  !insertmacro ssakUnregisterOpenWith "wmv"
+  !insertmacro ssakUnregisterOpenWith "flv"
+  !insertmacro ssakUnregisterOpenWith "ts"
+  !insertmacro ssakUnregisterOpenWith "mts"
+  !insertmacro ssakUnregisterOpenWith "m2ts"
+  !insertmacro ssakUnregisterOpenWith "mpg"
+  !insertmacro ssakUnregisterOpenWith "mpeg"
+
+  System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
 !macroend

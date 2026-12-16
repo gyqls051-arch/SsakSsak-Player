@@ -124,13 +124,16 @@ test('P12: IPC 거절은 Error 로 바꿔 보내고 캡처는 mpv 전에 쓰기 
   assert.ok(probe > 0 && shot > probe, '쓰기 시험이 mpv 호출보다 먼저여야 원인을 알 수 있다');
 });
 
-test('포장: 작업 표시줄 ID 는 설치 ID 와 같고, 파일 연결 이름과 설정 폴더 이름은 그대로다', () => {
+test('포장: 작업 표시줄 ID 는 설치 ID 와 같고, 기본 파일 연결은 덮어쓰지 않고 OpenWithProgids 로만 등록한다', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
   assert.equal(pkg.build.appId, 'com.ssaksaak.player');
   assert.ok(main.includes(`setAppUserModelId('${pkg.build.appId}')`));
   assert.ok(!/app\.setName\(/.test(main));
-  for (const association of [pkg.build.fileAssociations].flat()) assert.equal(association.name, 'Video File');
+  assert.equal(pkg.build.fileAssociations, undefined, 'electron-builder fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다');
+  assert.match(nsh, /WriteRegNone SHELL_CONTEXT "Software\\Classes\\\.\$\{EXT\}\\OpenWithProgids" "Ssgkimchi\.SsakPlayer\.\$\{EXT\}"/);
+  assert.doesNotMatch(nsh, /WriteRegStr\s+SHELL_CONTEXT\s+"Software\\Classes\\\.\$\{EXT\}"/);
 });
 
 test('포장: 글꼴은 앱 안에서 읽고 라이선스를 함께 담는다', () => {
