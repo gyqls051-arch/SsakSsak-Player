@@ -1,0 +1,7 @@
+{
+  "latest_version": "0.3.1",
+  "min_supported_version": "0.1.0",
+  "killswitch": false,
+  "download_url": "https://github.com/gyqls051-arch/SsakSsak-Player/releases/latest",
+  "release_notes": "설치 파일 보호, 외부 링크 검증, 버전 · 업데이트 확인 창, 저장 경로와 종료 동작 안정성 개선"
+}

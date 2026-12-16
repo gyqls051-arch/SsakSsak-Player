@@ -4,26 +4,32 @@
 export interface UpdateInfo {
   version: string;
   autoUpdate: boolean;
+  prefs: UpdatePrefs;
 }
 
 export type UpdateCheck<Failure> =
   | { state: 'idle' | 'checking' }
-  | { state: 'done'; latestVersion: string; updateAvailable: boolean }
+  | { state: 'done'; response: UpdateCheckResult }
   | { state: 'failed'; failure: Failure };
 
 export interface UpdateView<Failure> {
   info: UpdateInfo | null;
   infoFailed: boolean;
+  prefs: UpdatePrefs | null;
   check: UpdateCheck<Failure>;
   /** 방금 열어서 다시 열지 않았다는 안내가 필요한지. */
   alreadyOpened: boolean;
 }
 
 interface Options<Failure> {
+  initialCheck?: UpdateCheckResult | null;
   api: {
     info: () => Promise<UpdateInfo>;
-    check: () => Promise<{ latestVersion: string; updateAvailable: boolean }>;
+    check: () => Promise<UpdateCheckResult>;
     openReleases: () => Promise<boolean>;
+    setAutoCheck: (enabled: boolean) => Promise<UpdatePrefs>;
+    snooze: (days?: number) => Promise<UpdatePrefs>;
+    skipVersion: (version: string | null) => Promise<UpdatePrefs>;
   };
   onChange: (view: UpdateView<Failure>) => void;
   onOpenFailure: (error: unknown) => void;
@@ -33,13 +39,18 @@ interface Options<Failure> {
 export const EMPTY_UPDATE_VIEW: UpdateView<never> = {
   info: null,
   infoFailed: false,
+  prefs: null,
   check: { state: 'idle' },
   alreadyOpened: false,
 };
 
-export function createUpdateSession<Failure>({ api, onChange, onOpenFailure, describe }: Options<Failure>) {
+export function createUpdateSession<Failure>({ initialCheck = null, api, onChange, onOpenFailure, describe }: Options<Failure>) {
   let alive = true;
-  let view: UpdateView<Failure> = EMPTY_UPDATE_VIEW;
+  let view: UpdateView<Failure> = {
+    ...EMPTY_UPDATE_VIEW,
+    prefs: initialCheck?.prefs ?? null,
+    check: initialCheck ? { state: 'done', response: initialCheck } : { state: 'idle' },
+  };
   const set = (change: Partial<UpdateView<Failure>>) => {
     if (!alive) return;
     view = { ...view, ...change };
@@ -50,7 +61,8 @@ export function createUpdateSession<Failure>({ api, onChange, onOpenFailure, des
     async loadInfo() {
       set({ info: null, infoFailed: false });
       try {
-        set({ info: await api.info() });
+        const info = await api.info();
+        set({ info, prefs: info.prefs });
       } catch {
         set({ infoFailed: true });
       }
@@ -58,10 +70,23 @@ export function createUpdateSession<Failure>({ api, onChange, onOpenFailure, des
     async runCheck() {
       set({ check: { state: 'checking' } });
       try {
-        set({ check: { state: 'done', ...(await api.check()) } });
+        const response = await api.check();
+        set({ check: { state: 'done', response }, prefs: response.prefs });
       } catch (e) {
         set({ check: { state: 'failed', failure: describe(e) } });
       }
+    },
+    async setAutoCheck(enabled: boolean) {
+      const prefs = await api.setAutoCheck(enabled);
+      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
+    },
+    async snooze() {
+      const prefs = await api.snooze();
+      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
+    },
+    async skipVersion(version: string | null) {
+      const prefs = await api.skipVersion(version);
+      set({ prefs, info: view.info ? { ...view.info, prefs } : view.info });
     },
     async openReleases() {
       set({ alreadyOpened: false });

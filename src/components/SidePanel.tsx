@@ -7,6 +7,7 @@ import { useCaptureStore, type Capture } from '../store/captureStore';
 import { usePlaylistStore } from '../store/playlistStore';
 import { usePlayerStore } from '../store/playerStore';
 import { useNotesStore } from '../store/notesStore';
+import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
 
 interface Props {
   onPreviewCapture: (c: Capture) => void;
@@ -40,10 +41,12 @@ export default function SidePanel({
 }: Props) {
   const [tab, setTab] = useState<Tab>('info');
   const filename = usePlayerStore((s) => s.filename);
+  const videoId = usePlayerStore((s) => s.videoId);
+  const mediaKey = currentMediaKey(videoId, filename);
   const captureCount = useCaptureStore(
-    (s) => s.captures.filter((c) => c.videoPath === filename).length,
+    (s) => s.captures.filter((c) => matchesMedia(c, mediaKey)).length,
   );
-  const noteCount = useNotesStore((s) => s.notes.filter((n) => n.videoPath === filename).length);
+  const noteCount = useNotesStore((s) => s.notes.filter((n) => matchesMedia(n, mediaKey)).length);
   const lastAddedNote = useNotesStore((s) => s.lastAddedId);
   const folder = usePlaylistStore((s) => s.folder);
 

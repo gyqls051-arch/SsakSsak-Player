@@ -4,6 +4,7 @@ declare global {
   interface MpvStatus {
     loadId: number;
     filename: string | null;
+    videoId: string | null;
     duration: number;
     position: number;
     paused: boolean;
@@ -18,8 +19,41 @@ declare global {
   interface CaptureResult {
     path: string;
     videoPath: string;
+    videoId: string | null;
     time: number;
     frame: number | null;
+  }
+
+  interface UpdatePrefs {
+    auto_check_enabled: boolean;
+    snooze_until: number | null;
+    skipped_version: string | null;
+  }
+
+  interface UpdateDecision {
+    kind: 'killswitch' | 'force_update' | 'new_version' | 'uptodate' | 'error' | 'manual_update';
+    message: string;
+    latest: string;
+    download_url: string;
+    release_notes: string;
+    release_tag: string;
+    sha256: string;
+    reason: string;
+    manual_url: string;
+    required: boolean;
+  }
+
+  interface UpdateCheckResult {
+    result: UpdateDecision;
+    show: boolean;
+    prefs: UpdatePrefs;
+  }
+
+  interface UpdateAutoCheckResult {
+    checked: boolean;
+    result: UpdateDecision | null;
+    show: boolean;
+    prefs: UpdatePrefs;
   }
 
   interface SavedFile {
@@ -101,6 +135,7 @@ declare global {
     openVideoDialog: () => Promise<string | null>;
     openSubtitle: () => Promise<string | null>;
     openFolder: () => Promise<{ folder: string; files: string[] } | null>;
+    reopenPlaylist: (folder: string) => Promise<{ folder: string; files: string[] }>;
     chooseDirectory: (defaultPath?: string) => Promise<string | null>;
     saveFileDialog: (opts?: {
       title?: string;
@@ -108,7 +143,7 @@ declare global {
       filters?: Array<{ name: string; extensions: string[] }>;
     }) => Promise<string | null>;
     mpv: {
-      open: (filePath: string) => Promise<{ loadId: number; stale: boolean }>;
+      open: (filePath: string) => Promise<{ loadId: number; stale: boolean; videoId?: string | null }>;
       command: (cmd: string, ...args: unknown[]) => Promise<unknown>;
       getTracks: () => Promise<
         Array<{
@@ -130,6 +165,7 @@ declare global {
       now: (opts?: { format?: 'png' | 'jpg' }) => Promise<CaptureResult>;
       copyCurrent: () => Promise<{ ok: boolean }>;
       copyFile: (path: string) => Promise<{ ok: boolean }>;
+      readDataUrl: (path: string) => Promise<string>;
       startDrag: (path: string) => Promise<void>;
       saveImage: (dataUrl: string, outPath: string) => Promise<SavedFile>;
       getDir: () => Promise<string>;
@@ -216,8 +252,13 @@ declare global {
       openExternal: (url: string) => Promise<boolean>;
     };
     updates: {
-      info: () => Promise<{ version: string; autoUpdate: boolean }>;
-      check: () => Promise<{ latestVersion: string; updateAvailable: boolean }>;
+      info: () => Promise<{ version: string; autoUpdate: boolean; prefs: UpdatePrefs }>;
+      check: () => Promise<UpdateCheckResult>;
+      autoCheck: () => Promise<UpdateAutoCheckResult>;
+      setAutoCheck: (enabled: boolean) => Promise<UpdatePrefs>;
+      snooze: (days?: number) => Promise<UpdatePrefs>;
+      skipVersion: (version: string | null) => Promise<UpdatePrefs>;
+      clearSuppression: () => Promise<UpdatePrefs>;
       openReleases: () => Promise<boolean>;
     };
     app: {

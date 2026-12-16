@@ -19,9 +19,12 @@ export function useAutoHideUI(filename: string | null, paused: boolean) {
     const show = () => {
       setVisible(true);
       if (timerRef.current) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        if (!usePlayerStore.getState().paused) setVisible(false);
-      }, HIDE_AFTER_MS);
+      timerRef.current = null;
+      if (!usePlayerStore.getState().paused) {
+        timerRef.current = window.setTimeout(() => {
+          if (!usePlayerStore.getState().paused) setVisible(false);
+        }, HIDE_AFTER_MS);
+      }
     };
     show();
     window.addEventListener('mousemove', show);
@@ -29,11 +32,7 @@ export function useAutoHideUI(filename: string | null, paused: boolean) {
       window.removeEventListener('mousemove', show);
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [filename]);
-
-  useEffect(() => {
-    if (paused) setVisible(true);
-  }, [paused]);
+  }, [filename, paused]);
 
   return visible;
 }

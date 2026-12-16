@@ -2,6 +2,7 @@ const { randomBytes } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const NodeMpv = require('node-mpv');
+const { mediaIdentity } = require('./media-identity.js');
 
 const START_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -82,6 +83,7 @@ class MpvController {
     this.lastStatus = {
       loadId: 0,
       filename: null,
+      videoId: null,
       duration: 0,
       position: 0,
       paused: true,
@@ -262,6 +264,7 @@ class MpvController {
     this.lastStatus = {
       ...this.lastStatus,
       filename: null,
+      videoId: null,
       duration: 0,
       position: 0,
       paused: true,
@@ -312,10 +315,12 @@ class MpvController {
       // this transient file; the queue will immediately load the latest request.
       if (loadId !== this.nextLoadId) return { loadId, stale: true };
 
+      const videoId = await mediaIdentity(filePath);
       this.lastStatus = {
         ...this.lastStatus,
         loadId,
         filename: filePath,
+        videoId,
         position: 0,
         duration: 0,
         paused: false,
@@ -340,7 +345,7 @@ class MpvController {
         if (muted.status === 'fulfilled') this.lastStatus.muted = !!muted.value;
         this._emit();
       }
-      return { loadId, stale: false };
+      return { loadId, stale: false, videoId };
     } catch (cause) {
       // node-mpv 는 Error 가 아닌 일반 객체로 거절해 화면에 '[object Object]' 로만 전달된다.
       const error = cause instanceof Error
@@ -351,6 +356,7 @@ class MpvController {
           ...this.lastStatus,
           loadId,
           filename: null,
+          videoId: null,
           duration: 0,
           position: 0,
           paused: true,
@@ -383,6 +389,14 @@ class MpvController {
     }
   }
 
+  async _refreshPosition() {
+    try {
+      const position = await this.mpv.getProperty('time-pos');
+      this.lastStatus.position = Number(position) || 0;
+      this._emit();
+    } catch { /* mpv 종료 중 등 — 마지막 값 유지 */ }
+  }
+
   async command(cmd, ...args) {
     await this._ensureStarted();
     switch (cmd) {
@@ -399,12 +413,21 @@ class MpvController {
         return this.mpv.togglePause();
       case 'stop':
         return this.mpv.stop();
-      case 'seek':
-        return this.mpv.seek(Number(args[0]), args[1] || 'absolute');
-      case 'frameStep':
-        return this.mpv.command('frame-step', []);
-      case 'frameBackStep':
-        return this.mpv.command('frame-back-step', []);
+      case 'seek': {
+        const result = await this.mpv.seek(Number(args[0]), args[1] || 'absolute');
+        await this._refreshPosition();
+        return result;
+      }
+      case 'frameStep': {
+        const result = await this.mpv.command('frame-step', []);
+        await this._refreshPosition();
+        return result;
+      }
+      case 'frameBackStep': {
+        const result = await this.mpv.command('frame-back-step', []);
+        await this._refreshPosition();
+        return result;
+      }
       case 'toggleFullscreen':
         return this.mpv.toggleFullscreen();
       case 'speed': {

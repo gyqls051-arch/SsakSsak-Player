@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('offcut', {
   openVideoDialog: () => ipcRenderer.invoke('dialog:openVideo'),
   openSubtitle: () => ipcRenderer.invoke('dialog:openSubtitle'),
   openFolder: () => ipcRenderer.invoke('folder:open'),
+  reopenPlaylist: (folder) => ipcRenderer.invoke('playlist:reopen', folder),
   chooseDirectory: (defaultPath) => ipcRenderer.invoke('dialog:chooseDirectory', defaultPath),
   saveFileDialog: (opts) => ipcRenderer.invoke('dialog:saveFile', opts),
   mpv: {
@@ -23,6 +24,7 @@ contextBridge.exposeInMainWorld('offcut', {
     now: (opts) => ipcRenderer.invoke('capture:now', opts),
     copyCurrent: () => ipcRenderer.invoke('capture:copyCurrent'),
     copyFile: (p) => ipcRenderer.invoke('capture:copyFile', p),
+    readDataUrl: (p) => ipcRenderer.invoke('capture:readDataUrl', p),
     startDrag: (p) => ipcRenderer.invoke('capture:startDrag', p),
     saveImage: (dataUrl, outPath) => ipcRenderer.invoke('capture:saveImage', dataUrl, outPath),
     getDir: () => ipcRenderer.invoke('capture:getDir'),
@@ -89,6 +91,11 @@ contextBridge.exposeInMainWorld('offcut', {
   updates: {
     info: () => ipcRenderer.invoke('updates:info'),
     check: () => ipcRenderer.invoke('updates:check'),
+    autoCheck: () => ipcRenderer.invoke('updates:autoCheck'),
+    setAutoCheck: (enabled) => ipcRenderer.invoke('updates:setAutoCheck', enabled),
+    snooze: (days) => ipcRenderer.invoke('updates:snooze', days),
+    skipVersion: (version) => ipcRenderer.invoke('updates:skipVersion', version),
+    clearSuppression: () => ipcRenderer.invoke('updates:clearSuppression'),
     openReleases: () => ipcRenderer.invoke('updates:openReleases'),
   },
   app: {

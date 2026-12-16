@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { usePlayerStore } from '../store/playerStore';
+import { setSpeed as setPlaybackSpeed, setVolume as setPlaybackVolume, toggleMute } from '../utils/playbackCommands';
 
 const SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
@@ -171,11 +172,11 @@ export function useKeyBindings(opts: Opts) {
           return;
         case 'ArrowUp':
           e.preventDefault();
-          cmd('volume', Math.min(150, volume + 5));
+          void setPlaybackVolume(Math.min(150, volume + 5));
           return;
         case 'ArrowDown':
           e.preventDefault();
-          cmd('volume', Math.max(0, volume - 5));
+          void setPlaybackVolume(Math.max(0, volume - 5));
           return;
         case 'Backspace':
           if (shift) runOnce(optsRef.current.onClearAB);
@@ -205,7 +206,7 @@ export function useKeyBindings(opts: Opts) {
           runOnce(() => void window.offcut.window.toggleFullscreen());
           return;
         case 'KeyM':
-          runOnce(() => void cmd('mute'));
+          runOnce(() => void toggleMute());
           return;
         case 'KeyN':
           runOnce(optsRef.current.onAddNote);
@@ -222,13 +223,13 @@ export function useKeyBindings(opts: Opts) {
           runOnce(optsRef.current.onSetOutPoint);
           return;
         case 'KeyC':
-          runOnce(() => void cmd('speed', nextSpeed(speed, 1)));
+          runOnce(() => void setPlaybackSpeed(nextSpeed(speed, 1)));
           return;
         case 'KeyX':
-          runOnce(() => void cmd('speed', nextSpeed(speed, -1)));
+          runOnce(() => void setPlaybackSpeed(nextSpeed(speed, -1)));
           return;
         case 'KeyV':
-          runOnce(() => void cmd('speed', 1));
+          runOnce(() => void setPlaybackSpeed(1));
           return;
         case 'KeyZ':
           runOnce(() => optsRef.current.onSubDelay(shift ? 0.1 : -0.1));
@@ -249,10 +250,10 @@ export function useKeyBindings(opts: Opts) {
           cmd('frameStep');
           return;
         case 'BracketLeft':
-          runOnce(() => void cmd('speed', nextSpeed(speed, -1)));
+          runOnce(() => void setPlaybackSpeed(nextSpeed(speed, -1)));
           return;
         case 'BracketRight':
-          runOnce(() => void cmd('speed', nextSpeed(speed, 1)));
+          runOnce(() => void setPlaybackSpeed(nextSpeed(speed, 1)));
           return;
       }
 

@@ -587,3 +587,61 @@ test('mpv: 실행마다 다른 IPC 주소를 쓰고 공용 기본 주소에는 �
   assert.match(a, /ssakssak-player-\d+-[0-9a-f]{24}/);
   assert.notEqual(a, b);
 });
+
+// mpv 가 Error 가 아닌 일반 객체·문자열로 거절한 오류가 IPC 경계를 넘으며
+// '[object Object]' 로 변질되지 않고 원인이 담긴 Error 로 전달되는지 시험한다.
+function fakeCaptureMpv(w, shot) {
+  return {
+    getProperty: async (name) => ({
+      'filename/no-ext': '원본',
+      path: w.input,
+      'time-pos': 10,
+      'estimated-frame-number': 240,
+    })[name],
+    screenshotToFile: shot,
+  };
+}
+
+test('캡처: mpv 의 일반 객체 거절은 원인이 담긴 Error 로 바뀌어 돌아온다', async () => {
+  const w = workspace();
+  state.captureDir = w.dir;
+  const shotCalls = [];
+  state.mpv = fakeCaptureMpv(w, async () => {
+    shotCalls.push(1);
+    throw { errcode: 0, verbose: 'error running command', method: 'screenshot-to-file' }; // node-mpv 형태
+  });
+  try {
+    await assert.rejects(call('capture:now', { format: 'png' }), (error) => {
+      assert.ok(error instanceof Error, '렌더러에는 반드시 Error 로 전달해야 한다');
+      assert.match(error.message, /error running command/);
+      assert.equal(error.message.includes('[object Object]'), false);
+      return true;
+    });
+    assert.equal(shotCalls.length, 1);
+    assert.deepEqual(fs.readdirSync(w.dir), ['원본.mp4'], '임시 파일을 남기지 않는다');
+  } finally {
+    state.mpv = null;
+    state.captureDir = null;
+  }
+});
+
+test('캡처: 저장 위치에 쓸 수 없으면 mpv 를 부르기도 전에 실제 파일시스템 원인으로 거절한다', async () => {
+  const w = workspace();
+  const notdir = path.join(w.dir, '폴더가 아니라 파일');
+  fs.writeFileSync(notdir, 'x');
+  state.captureDir = notdir; // 존재는 하지만 디렉터리가 아니라서 안에 쓸 수 없다
+  const shotCalls = [];
+  state.mpv = fakeCaptureMpv(w, async () => { shotCalls.push(1); });
+  try {
+    await assert.rejects(call('capture:now', { format: 'png' }), (error) => {
+      assert.ok(error instanceof Error);
+      assert.ok(error.code, 'EACCES·ENOTDIR 같은 실제 오류 코드가 있어야 한다');
+      return true;
+    });
+    assert.equal(shotCalls.length, 0, '쓰기 시험 없이 mpv 에게 맡기면 원인을 알 수 없다');
+    assert.equal(fs.readFileSync(notdir, 'utf8'), 'x', '원래 파일은 건드리지 않는다');
+  } finally {
+    state.mpv = null;
+    state.captureDir = null;
+  }
+});

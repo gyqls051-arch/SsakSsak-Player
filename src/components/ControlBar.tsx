@@ -8,6 +8,8 @@ import { formatTime } from '../utils/format';
 import { useSeekThumbnail } from '../hooks/useSeekThumbnail';
 import { useWaveform } from '../hooks/useWaveform';
 import { useAccentColor } from '../hooks/useAccentColor';
+import { setSpeed as setPlaybackSpeed, setVolume as setPlaybackVolume, toggleMute } from '../utils/playbackCommands';
+import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
 
 function snapSpeed(value: number): number {
   let nearest = SPEED_STEPS[0];
@@ -67,6 +69,7 @@ export default function ControlBar({
 }: Props) {
   const {
     filename,
+    videoId,
     paused,
     position,
     duration,
@@ -81,10 +84,11 @@ export default function ControlBar({
   const playMode = useSettingsStore((s) => s.playMode);
   const cyclePlayMode = useSettingsStore((s) => s.cyclePlayMode);
   const allCaptures = useCaptureStore((s) => s.captures);
+  const mediaKey = currentMediaKey(videoId, filename);
   // Only this video's captures appear as seekbar markers.
-  const captures = filename ? allCaptures.filter((c) => c.videoPath === filename) : [];
+  const captures = mediaKey ? allCaptures.filter((c) => matchesMedia(c, mediaKey)) : [];
   const allNotes = useNotesStore((s) => s.notes);
-  const notes = filename ? allNotes.filter((n) => n.videoPath === filename) : [];
+  const notes = mediaKey ? allNotes.filter((n) => matchesMedia(n, mediaKey)) : [];
   const seekRef = useRef<HTMLDivElement>(null);
   const scrubRef = useRef<{
     pointerId: number;
@@ -520,7 +524,7 @@ export default function ControlBar({
         </button>
 
         <button
-          onClick={() => window.offcut.mpv.command('mute')}
+          onClick={() => void toggleMute()}
           disabled={disabled}
           className="ctrl-btn"
           title="음소거 (M)"
@@ -532,7 +536,7 @@ export default function ControlBar({
           min={0}
           max={150}
           value={volume}
-          onChange={(e) => window.offcut.mpv.command('volume', Number(e.target.value))}
+          onChange={(e) => void setPlaybackVolume(Number(e.target.value))}
           disabled={disabled}
           className="w-24 accent-accent"
           title={`볼륨 ${Math.round(volume)}% (↑↓)`}
@@ -548,7 +552,7 @@ export default function ControlBar({
 
         <select
           value={snapSpeed(speed)}
-          onChange={(e) => window.offcut.mpv.command('speed', Number(e.target.value))}
+          onChange={(e) => void setPlaybackSpeed(Number(e.target.value))}
           disabled={disabled}
           className="ml-2 bg-white/5 hover:bg-white/10 text-white text-xs px-2 py-1 rounded border-none outline-none disabled:opacity-30"
           title="재생 속도 ([ ])"

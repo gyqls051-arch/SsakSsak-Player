@@ -1,0 +1,128 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const appSource = fs.readFileSync(path.join(root, 'src', 'App.tsx'), 'utf8');
+const capturesSource = fs.readFileSync(path.join(root, 'src', 'components', 'CapturesTab.tsx'), 'utf8');
+const ipcSource = fs.readFileSync(path.join(root, 'electron', 'ipc.js'), 'utf8');
+const mpvSource = fs.readFileSync(path.join(root, 'electron', 'mpv-controller.js'), 'utf8');
+const windowsSource = fs.readFileSync(path.join(root, 'electron', 'windows.js'), 'utf8');
+const autoHideSource = fs.readFileSync(path.join(root, 'src', 'hooks', 'useAutoHideUI.ts'), 'utf8');
+
+test('P1: 독립 파일 열기가 성공한 뒤에만 기존 폴더 재생목록을 비운다', () => {
+  const start = appSource.indexOf('const performOpen = useCallback(');
+  const end = appSource.indexOf('const performOpenRef = useRef(performOpen);');
+  assert.ok(start >= 0 && end > start);
+  const performOpen = appSource.slice(start, end);
+  const openCall = performOpen.indexOf('const result = await window.offcut.mpv.open(target);');
+  const clearCall = performOpen.indexOf('if (!preservePlaylist) usePlaylistStore.getState().clear();');
+  assert.ok(openCall > 0, 'performOpen 의 mpv.open 호출을 찾는다');
+  assert.ok(clearCall > openCall, '열기 성공 확인 전에 목록을 비우면 안 된다');
+  assert.equal(
+    performOpen.slice(0, openCall).includes('usePlaylistStore.getState().clear()'),
+    false,
+    'mpv.open 이전에는 어떤 목록 삭제도 없어야 한다',
+  );
+});
+
+test('P2: 파일을 바꾸기 직전 현재 위치를 저장하고 저장된 재생 설정을 먼저 적용한다', () => {
+  const checkpoint = appSource.indexOf('await checkpointPosition();');
+  const applyPrefs = appSource.indexOf('await applyPlaybackPrefs();');
+  const openCall = appSource.indexOf('const result = await window.offcut.mpv.open(target);');
+  assert.ok(checkpoint > 0);
+  assert.ok(applyPrefs > checkpoint);
+  assert.ok(openCall > applyPrefs);
+  assert.match(appSource, /getProperty\('time-pos'\)/);
+  assert.match(mpvSource, /case 'seek': \{[\s\S]*await this\._refreshPosition\(\)/);
+  assert.match(mpvSource, /case 'frameStep': \{[\s\S]*await this\._refreshPosition\(\)/);
+});
+
+test('P5: 사라진 캡처 파일은 오류 표시를 하고 드래그 실패를 조용히 삼키지 않는다', () => {
+  assert.match(capturesSource, /onError=\{\(\) => markMissing\(c\.id\)\}/);
+  assert.match(capturesSource, /캡처 파일을 찾을 수 없어요/);
+  assert.match(capturesSource, /startDrag\(c\.path\)\.catch/);
+  assert.match(ipcSource, /캡처 파일을 찾을 수 없습니다/);
+});
+
+test('P4: 내용이 같으면 새 경로로 다시 연결하고, 같은 경로의 예전 기록은 확인 없이 붙이지 않는다', () => {
+  const start = appSource.indexOf('const reconcileMediaIdentity = useCallback(');
+  const end = appSource.indexOf('// ---- Handlers ----');
+  assert.ok(start >= 0 && end > start);
+  const reconcile = appSource.slice(start, end);
+  assert.ok(reconcile.indexOf('relinkVideo(target, videoId, videoId)') >= 0);
+  const confirmGate = reconcile.indexOf('if (!ok) return;');
+  const legacyClaim = reconcile.indexOf('claimLegacyVideo(target, videoId)');
+  assert.ok(confirmGate > 0, '같은 경로 기록은 사용자 확인을 거친다');
+  assert.ok(legacyClaim > confirmGate, '확인 전에 예전 기록을 현재 영상 것으로 바꾸면 안 된다');
+});
+
+test('P6: mpv 임베딩 창은 Chromium 이 덧칠하지 않도록 투명하게 만든다', () => {
+  const videoWindow = windowsSource.slice(
+    windowsSource.indexOf('state.videoWindow = new BrowserWindow({'),
+    windowsSource.indexOf('// Intentionally no loadURL'),
+  );
+  assert.match(videoWindow, /transparent:\s*true/);
+  assert.match(videoWindow, /backgroundColor:\s*'#00000000'/);
+});
+
+test('P7: 전체 화면 재생 UI는 mpv 창과 겹치지 않게 높이를 비워 둔다', () => {
+  assert.match(appSource, /const fullscreenChrome = isFullscreen && !hideUI/);
+  assert.match(appSource, /bottom:\s*fullscreenChrome \? controlbarHeight : 0/);
+  assert.match(appSource, /top:\s*noticeRow \|\| fullscreenChrome \? 48 : 0/);
+  assert.match(appSource, /fullscreenChrome}-\$\{controlbarHeight\}/);
+});
+
+test('P8: 일시정지를 풀면 전체 화면 UI 숨김 타이머가 다시 시작된다', () => {
+  assert.match(autoHideSource, /\}, \[filename, paused\]\);/);
+  assert.match(autoHideSource, /if \(!usePlayerStore\.getState\(\)\.paused\) \{\s*timerRef\.current = window\.setTimeout/);
+});
+
+test('P9: 파일 드롭 안내가 뜨는 동안 mpv 창을 숨긴다', () => {
+  assert.match(appSource, /setOverlayActive\(overlayOpen \|\| dragOver\)/);
+});
+
+test('P10: Electron 45에서는 MIME ClipboardItem으로 이미지를 클립보드에 쓴다', () => {
+  const helperStart = ipcSource.indexOf('async function writeClipboardImage');
+  assert.ok(helperStart >= 0, '클립보드 이미지 helper가 있다');
+  const helperEnd = ipcSource.indexOf('// Copy the current frame', helperStart);
+  const helper = ipcSource.slice(helperStart, helperEnd);
+  assert.match(helper, /new ClipboardItem\(\{\s*'image\/png':/);
+  assert.match(helper, /await clipboard\.write\(\[item\]\)/);
+  assert.ok(
+    helper.indexOf("typeof clipboard.write === 'function'") < helper.indexOf("typeof clipboard.writeImage === 'function'"),
+    'Electron 45 API를 레거시 writeImage보다 먼저 사용한다',
+  );
+  assert.match(ipcSource, /capture:copyCurrent[\s\S]*await writeClipboardImage\(img\)/);
+  assert.match(ipcSource, /capture:copyFile[\s\S]*await writeClipboardImage\(img\)/);
+});
+
+test('P11: 컨택트 시트는 다른 출처 이미지를 canvas에 올리지 않고 검증된 data URL을 쓴다', () => {
+  const exportStart = capturesSource.indexOf('async function exportContactSheet');
+  const exportEnd = capturesSource.indexOf('export default function CapturesTab', exportStart);
+  assert.ok(exportStart >= 0 && exportEnd > exportStart);
+  const contactSheet = capturesSource.slice(exportStart, exportEnd);
+  assert.match(contactSheet, /capture\.readDataUrl\(c\.path\)/);
+  assert.equal(contactSheet.includes('captureUrl('), false, 'offcut-cap 이미지를 canvas에 직접 그리면 tainted 상태가 된다');
+  assert.match(ipcSource, /capture:readDataUrl[\s\S]*isPathInsideCaptureDir\(canonical\)/);
+  assert.match(ipcSource, /capture:readDataUrl[\s\S]*MAX_CAPTURE_IMAGE_BYTES/);
+  assert.match(ipcSource, /capture:readDataUrl[\s\S]*PNG\/JPG 캡처만 읽을 수 있습니다/);
+});
+
+test('P12: IPC 거절은 Error 로 바꿔 보내고 캡처는 mpv 전에 쓰기 가능을 직접 확인한다', () => {
+  const handleStart = ipcSource.indexOf('function secureHandle');
+  const handleEnd = ipcSource.indexOf('function createCoalescingRunner', handleStart);
+  assert.ok(handleStart >= 0 && handleEnd > handleStart);
+  const secure = ipcSource.slice(handleStart, handleEnd);
+  assert.match(secure, /asError\(cause\)/, 'Error 가 아닌 거절이 IPC 경계를 넘으면 안 된다');
+  const asErrorStart = ipcSource.indexOf('function asError');
+  assert.ok(asErrorStart >= 0 && asErrorStart < handleStart);
+  assert.match(ipcSource.slice(asErrorStart, handleStart), /errmessage/);
+  const captureStart = ipcSource.indexOf("secureHandle('capture:now'");
+  const captureEnd = ipcSource.indexOf("secureHandle('capture:copyCurrent'", captureStart);
+  const capture = ipcSource.slice(captureStart, captureEnd);
+  const probe = capture.indexOf("fs.promises.open(tempPath, 'w')");
+  const shot = capture.indexOf('m.screenshotToFile(tempPath)');
+  assert.ok(probe > 0 && shot > probe, '쓰기 시험이 mpv 호출보다 먼저여야 원인을 알 수 있다');
+});

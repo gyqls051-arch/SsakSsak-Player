@@ -4,6 +4,7 @@ import { usePlayerStore } from '../store/playerStore';
 import { askConfirm, showFailure } from '../store/dialogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { formatTime, captureUrl } from '../utils/format';
+import { currentMediaKey, matchesMedia } from '../utils/mediaIdentity';
 
 interface Props {
   onPreview: (c: Capture) => void;
@@ -22,15 +23,19 @@ async function openCaptureFolder() {
 async function exportContactSheet(caps: Capture[]): Promise<SavedFile | null> {
   const loaded = (
     await Promise.all(
-      caps.map(
-        (c) =>
-          new Promise<{ im: HTMLImageElement; c: Capture } | null>((res) => {
+      caps.map(async (c) => {
+        try {
+          const dataUrl = await window.offcut.capture.readDataUrl(c.path);
+          return await new Promise<{ im: HTMLImageElement; c: Capture } | null>((res) => {
             const im = new Image();
             im.onload = () => res({ im, c });
             im.onerror = () => res(null);
-            im.src = captureUrl(c.path, c.createdAt);
-          }),
-      ),
+            im.src = dataUrl;
+          });
+        } catch {
+          return null;
+        }
+      }),
     )
   ).filter((x): x is { im: HTMLImageElement; c: Capture } => x !== null);
   if (loaded.length === 0) throw new Error('캡처 이미지 파일을 찾을 수 없습니다');
@@ -84,15 +89,22 @@ async function exportContactSheet(caps: Capture[]): Promise<SavedFile | null> {
 
 export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved }: Props) {
   const filename = usePlayerStore((s) => s.filename);
+  const videoId = usePlayerStore((s) => s.videoId);
+  const mediaKey = currentMediaKey(videoId, filename);
   const allCaptures = useCaptureStore((s) => s.captures);
   const remove = useCaptureStore((s) => s.remove);
   const clearVideo = useCaptureStore((s) => s.clearVideo);
   const format = useSettingsStore((s) => s.captureFormat);
   const setFormat = useSettingsStore((s) => s.setCaptureFormat);
   const [sheetBusy, setSheetBusy] = useState(false);
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
 
   // Only show captures from the currently open video.
-  const captures = filename ? allCaptures.filter((c) => c.videoPath === filename) : [];
+  const captures = mediaKey ? allCaptures.filter((c) => matchesMedia(c, mediaKey)) : [];
+
+  const markMissing = (id: string) => {
+    setMissing((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  };
 
   const handleContactSheet = async () => {
     setSheetBusy(true);
@@ -138,56 +150,75 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
             key={c.id}
             className="group relative bg-bg-elevated rounded overflow-hidden border border-white/5 hover:border-accent/50 transition aspect-video"
           >
-            <img
-              src={captureUrl(c.path, c.createdAt)}
-              role="button"
-              tabIndex={0}
-              alt={`${formatTime(c.time)} 캡처 위치로 이동`}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                e.preventDefault();
-                window.offcut.mpv.command('seek', c.time, 'absolute');
-              }}
-              draggable
-              onDragStart={(e) => {
-                // Hand off to a native OS drag so it can be dropped into other apps.
-                e.preventDefault();
-                window.offcut.capture.startDrag(c.path);
-              }}
-              className="absolute inset-0 w-full h-full object-contain cursor-pointer bg-black/40 -outline-offset-2"
-              onClick={() => window.offcut.mpv.command('seek', c.time, 'absolute')}
-              onDoubleClick={() => onPreview(c)}
-              title={`클릭: ${formatTime(c.time)} 점프\n더블클릭: 크게 보기\n드래그: 다른 앱으로 내보내기`}
-            />
+            {missing.has(c.id) ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/50 px-2 text-center text-[11px] text-white/60">
+                <span>캡처 파일을 찾을 수 없어요</span>
+                <span className="text-[10px] text-white/35">목록에서 제거할 수 있습니다</span>
+              </div>
+            ) : (
+              <img
+                src={captureUrl(c.path, c.createdAt)}
+                role="button"
+                tabIndex={0}
+                alt={`${formatTime(c.time)} 캡처 위치로 이동`}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  window.offcut.mpv.command('seek', c.time, 'absolute');
+                }}
+                draggable
+                onDragStart={(e) => {
+                  // Hand off to a native OS drag so it can be dropped into other apps.
+                  e.preventDefault();
+                  void window.offcut.capture.startDrag(c.path).catch((error) => {
+                    markMissing(c.id);
+                    showFailure('캡처 파일을 드래그하지 못했어요', error);
+                  });
+                }}
+                onError={() => markMissing(c.id)}
+                className="absolute inset-0 w-full h-full object-contain cursor-pointer bg-black/40 -outline-offset-2"
+                onClick={() => window.offcut.mpv.command('seek', c.time, 'absolute')}
+                onDoubleClick={() => onPreview(c)}
+                title={`클릭: ${formatTime(c.time)} 점프\n더블클릭: 크게 보기\n드래그: 다른 앱으로 내보내기`}
+              />
+            )}
             <div className="absolute top-1 right-1 flex gap-1">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onPreview(c);
-                }}
-                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
-                aria-label={`${formatTime(c.time)} 캡처 크게 보기`}
-                title="크게 보기"
-              >
-                🔍
-              </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopy(c.path);
-                }}
-                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
-                aria-label={`${formatTime(c.time)} 캡처 클립보드 복사`}
-                title="클립보드 복사"
-              >
-                📋
-              </button>
+              {!missing.has(c.id) && (
+                <>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPreview(c);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                    aria-label={`${formatTime(c.time)} 캡처 크게 보기`}
+                    title="크게 보기"
+                  >
+                    🔍
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleCopy(c.path);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                    aria-label={`${formatTime(c.time)} 캡처 클립보드 복사`}
+                    title="클립보드 복사"
+                  >
+                    📋
+                  </button>
+                </>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   remove(c.id);
                 }}
-                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white"
+                className={`${
+                  missing.has(c.id)
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                } w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white`}
                 aria-label={`${formatTime(c.time)} 캡처 목록에서 제거`}
                 title="목록에서 제거"
               >
@@ -242,13 +273,13 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
           </button>
           <button
             onClick={async () => {
-              if (!filename) return;
+              if (!mediaKey) return;
               const ok = await askConfirm({
                 title: `이 영상의 캡처 ${captures.length}개를 목록에서 지울까요?`,
                 body: '목록만 비워지고 저장된 이미지 파일은 캡처 폴더에 남아요.',
                 confirmLabel: '목록 지우기',
               });
-              if (ok) clearVideo(filename);
+              if (ok) clearVideo(mediaKey);
             }}
             className="text-white/40 hover:text-white"
           >

@@ -1,10 +1,11 @@
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, screen } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const state = require('./state.js');
 const { MpvController } = require('./mpv-controller.js');
 const { cleanupApp } = require('./cleanup.js');
 const { createQuitPrompt } = require('./quit-prompt.js');
+const { loadWindowState, saveWindowState } = require('./window-state.js');
 const {
   canonicalExistingPath,
   getHwnd,
@@ -36,7 +37,8 @@ function getVideoWindow() {
   state.videoWindow = new BrowserWindow({
     parent: state.mainWindow,
     frame: false,
-    backgroundColor: '#000000',
+    transparent: true,
+    backgroundColor: '#00000000',
     show: false,
     skipTaskbar: true,
     resizable: false,
@@ -283,6 +285,26 @@ function createWindowQuitPrompt(win) {
   });
 }
 
+let windowStateTimer = null;
+
+function windowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function writeWindowState(win) {
+  if (!win || win.isDestroyed() || win.isFullScreen()) return;
+  saveWindowState(windowStatePath(), { ...win.getNormalBounds(), maximized: win.isMaximized() });
+}
+
+function scheduleWindowStateSave(win) {
+  if (windowStateTimer) clearTimeout(windowStateTimer);
+  windowStateTimer = setTimeout(() => {
+    windowStateTimer = null;
+    try { writeWindowState(win); } catch (error) { void error; }
+  }, 400);
+  if (windowStateTimer.unref) windowStateTimer.unref();
+}
+
 async function createMainWindow() {
   state.exitConfirmed = false;
   state.rendererReady = false;
@@ -290,12 +312,18 @@ async function createMainWindow() {
   state.desiredVideoVisible = false;
   state.lastVideoBounds = null;
 
+  const savedWindowState = loadWindowState(windowStatePath(), screen.getAllDisplays(), {
+    minWidth: 720,
+    minHeight: 480,
+  });
   state.mainWindow = new BrowserWindow({
     icon: app.isPackaged
       ? path.join(process.resourcesPath, 'brand', 'app.ico')
       : path.join(__dirname, '..', 'resources', 'brand', 'app.ico'),
-    width: 1280,
-    height: 800,
+    x: savedWindowState?.x,
+    y: savedWindowState?.y,
+    width: savedWindowState?.width ?? 1280,
+    height: savedWindowState?.height ?? 800,
     minWidth: 720,
     minHeight: 480,
     backgroundColor: '#0a0a0a',
@@ -311,6 +339,7 @@ async function createMainWindow() {
       devTools: isDev,
     },
   });
+  if (savedWindowState?.maximized) state.mainWindow.maximize();
 
   state.quitPrompt = createWindowQuitPrompt(state.mainWindow);
 
@@ -340,8 +369,16 @@ async function createMainWindow() {
     void cleanupApp();
   });
 
-  state.mainWindow.on('move', syncVideoBounds);
-  state.mainWindow.on('resize', syncVideoBounds);
+  state.mainWindow.on('move', () => {
+    syncVideoBounds();
+    scheduleWindowStateSave(state.mainWindow);
+  });
+  state.mainWindow.on('resize', () => {
+    syncVideoBounds();
+    scheduleWindowStateSave(state.mainWindow);
+  });
+  state.mainWindow.on('maximize', () => scheduleWindowStateSave(state.mainWindow));
+  state.mainWindow.on('unmaximize', () => scheduleWindowStateSave(state.mainWindow));
   state.mainWindow.on('minimize', () => applyVideoVisibility());
   state.mainWindow.on('restore', syncVideoBounds);
   state.mainWindow.on('focus', () => {
@@ -367,6 +404,7 @@ async function createMainWindow() {
   }
 
   state.mainWindow.on('close', (event) => {
+    try { writeWindowState(state.mainWindow); } catch (error) { void error; }
     if (state.exitConfirmed || state.isQuitting) return;
     if (!state.quitPrompt.request()) event.preventDefault();
   });

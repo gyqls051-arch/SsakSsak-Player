@@ -15,7 +15,9 @@ import StartScreen from './components/StartScreen';
 import ExitAdModal from './components/ExitAdModal';
 import UpdateModal from './components/UpdateModal';
 import DialogHost from './components/DialogHost';
-import { showFailure, useDialogStore } from './store/dialogStore';
+import PromoBanner from './components/PromoBanner';
+import { HORIZONTAL_BANNER } from './data/promos';
+import { askConfirm, showFailure, useDialogStore } from './store/dialogStore';
 import { useKeyBindings } from './hooks/useKeyBindings';
 import { useRecentFiles } from './hooks/useRecentFiles';
 import { useAutoHideUI } from './hooks/useAutoHideUI';
@@ -26,6 +28,11 @@ import { useFullscreenSync } from './hooks/useFullscreenSync';
 import { useDragDrop } from './hooks/useDragDrop';
 import { evalRate, formatTime, formatTimeForFilename } from './utils/format';
 import { savePosition, lookupPosition, removePosition } from './utils/resumeStore';
+import {
+  applyPlaybackPrefs,
+  setVolume as setPlaybackVolume,
+} from './utils/playbackCommands';
+import { currentMediaKey, matchesMedia } from './utils/mediaIdentity';
 
 function basename(p: string | null) {
   if (!p) return '파일이 열려있지 않습니다';
@@ -98,6 +105,7 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewCapture, setPreviewCapture] = useState<Capture | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [updateInitialCheck, setUpdateInitialCheck] = useState<UpdateCheckResult | null>(null);
   /** switched: 종료를 누른 사이 작업이 시작돼 같은 자리에서 다시 묻는 경우. */
   const [exitPrompt, setExitPrompt] = useState<(ExitPrompt & { switched: boolean }) | null>(null);
   const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failures.length > 0);
@@ -136,6 +144,54 @@ export default function App() {
   // ---- mpv status subscription ----
   useEffect(() => window.offcut.mpv.onStatus(setStatus), [setStatus]);
 
+  const openUpdatesManually = useCallback(() => {
+    setUpdateInitialCheck(null);
+    setUpdateOpen(true);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await window.offcut.updates.autoCheck();
+          if (cancelled || !response.show || !response.result) return;
+          setUpdateInitialCheck({
+            result: response.result,
+            show: response.show,
+            prefs: response.prefs,
+          });
+          setUpdateOpen(true);
+        } catch (error) {
+          void error;
+        }
+      })();
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const stored = usePlaylistStore.getState();
+    if (!stored.folder) return;
+    const folder = stored.folder;
+    let cancelled = false;
+    window.offcut.reopenPlaylist(folder)
+      .then((restored) => {
+        if (cancelled || usePlaylistStore.getState().folder !== folder) return;
+        if (restored.files.length) usePlaylistStore.getState().setPlaylist(restored.folder, restored.files);
+        else usePlaylistStore.getState().clear();
+      })
+      .catch(() => {
+        if (!cancelled && usePlaylistStore.getState().folder === folder) usePlaylistStore.getState().clear();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // ---- Exit popup (self-promo) before the window closes ----
   useEffect(
     () =>
@@ -156,6 +212,17 @@ export default function App() {
     pos: 0,
     dur: 0,
   });
+  const checkpointPosition = useCallback(async () => {
+    const s = usePlayerStore.getState();
+    if (!s.filename) return;
+    let position = s.position;
+    try {
+      const fresh = await window.offcut.mpv.getProperty('time-pos');
+      if (typeof fresh === 'number' && Number.isFinite(fresh)) position = fresh;
+    } catch { /* 조회 실패 시 마지막 렌더 위치 사용 */ }
+    lastPosRef.current = { file: s.filename, pos: position, dur: s.duration };
+    if (!useSettingsStore.getState().secret) savePosition(s.filename, position, s.duration);
+  }, []);
   useEffect(() => {
     const tick = () => {
       const s = usePlayerStore.getState();
@@ -179,6 +246,7 @@ export default function App() {
   // ---- Hooks (effects) ----
   const isFullscreen = useFullscreenSync();
   const uiVisible = useAutoHideUI(filename, paused);
+  const hideUI = filename && !uiVisible;
   useABLoopSync(filename, loopAB, inPoint, outPoint);
   useFfprobeOnFile(filename);
 
@@ -213,9 +281,65 @@ export default function App() {
   // 전체 화면에서는 영상이 맨 위까지 차지해 알림이 mpv 창 뒤로 숨는다. 알림이 있는 동안만
   // 창 모드의 상단 바와 같은 48px 을 비워 둔다.
   const noticeRow = isFullscreen && (notice !== null || busy !== null || slowLoading);
-  const videoAreaRef = useVideoEmbed(filename, overlayOpen, `${panelOpen}-${isFullscreen}-${noticeRow}`);
+  const controlbarRef = useRef<HTMLDivElement>(null);
+  const [controlbarHeight, setControlbarHeight] = useState(0);
+  useEffect(() => {
+    const el = controlbarRef.current;
+    if (!el) return;
+    const update = () => setControlbarHeight(el.getBoundingClientRect().height);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fullscreenChrome = isFullscreen && !hideUI;
+  const videoAreaStyle = isFullscreen
+    ? {
+        top: noticeRow || fullscreenChrome ? 48 : 0,
+        bottom: fullscreenChrome ? controlbarHeight : 0,
+      }
+    : undefined;
+  const videoAreaRef = useVideoEmbed(
+    filename,
+    overlayOpen,
+    `${panelOpen}-${isFullscreen}-${noticeRow}-${fullscreenChrome}-${controlbarHeight}`,
+  );
 
   const openRequestRef = useRef(0);
+
+  const reconcileMediaIdentity = useCallback((target: string, videoId: string | null) => {
+    if (!videoId) return;
+    useCaptureStore.getState().relinkVideo(target, videoId, videoId);
+    useNotesStore.getState().relinkVideo(target, videoId, videoId);
+
+    const captures = useCaptureStore.getState().captures;
+    const notes = useNotesStore.getState().notes;
+    const mismatchIds = new Set<string>();
+    let mismatchCount = 0;
+    for (const item of [...captures, ...notes]) {
+      if (item.videoPath !== target || item.videoId === videoId) continue;
+      if (item.videoId) mismatchIds.add(item.videoId);
+      mismatchCount += 1;
+    }
+    if (mismatchCount === 0) return;
+
+    void askConfirm({
+      title: '이 경로의 영상 파일 내용이 바뀌었어요',
+      body: `이 경로에 연결된 캡처·메모 ${mismatchCount}개가 있습니다. 바뀐 영상에도 이어서 연결할까요? 연결하지 않으면 이전 항목은 숨겨진 채 보관됩니다.`,
+      confirmLabel: '현재 영상에 연결',
+      cancelLabel: '연결하지 않기',
+    }).then((ok) => {
+      if (!ok) return;
+      const current = usePlayerStore.getState();
+      if (current.filename !== target || (current.videoId && current.videoId !== videoId)) return;
+      for (const oldId of mismatchIds) {
+        useCaptureStore.getState().relinkVideo(target, oldId, videoId);
+        useNotesStore.getState().relinkVideo(target, oldId, videoId);
+      }
+      useCaptureStore.getState().claimLegacyVideo(target, videoId);
+      useNotesStore.getState().claimLegacyVideo(target, videoId);
+    });
+  }, []);
 
   // ---- Handlers ----
   const performOpen = useCallback(
@@ -237,11 +361,14 @@ export default function App() {
         target ??= await window.offcut.openVideoDialog();
         if (!target || requestId !== openRequestRef.current) return;
         const opened = target;
-        if (!preservePlaylist) usePlaylistStore.getState().clear();
 
+        await checkpointPosition();
+        await applyPlaybackPrefs();
         const result = await window.offcut.mpv.open(target);
         if (requestId !== openRequestRef.current || result.stale) return;
 
+        reconcileMediaIdentity(target, result.videoId ?? null);
+        if (!preservePlaylist) usePlaylistStore.getState().clear();
         addRecent(target);
         // 이전 파일의 화면 조정(회전/비율/줌)이 다음 파일에 남지 않게 리셋.
         await Promise.allSettled([
@@ -289,7 +416,7 @@ export default function App() {
         }
       }
     },
-    [addRecent, showTransient],
+    [addRecent, checkpointPosition, reconcileMediaIdentity, showTransient],
   );
 
   const performOpenRef = useRef(performOpen);
@@ -338,12 +465,21 @@ export default function App() {
     [],
   );
   const dragOver = useDragDrop(!overlayOpen, openStandaloneFile, handleDropError);
+  useEffect(() => {
+    void window.offcut.video.setOverlayActive(overlayOpen || dragOver);
+  }, [overlayOpen, dragOver]);
 
   const handleCapture = useCallback(async () => {
     try {
       const format = useSettingsStore.getState().captureFormat;
       const r = await window.offcut.capture.now({ format });
-      addCapture({ videoPath: r.videoPath, path: r.path, time: r.time, frame: r.frame });
+      addCapture({
+        videoPath: r.videoPath,
+        videoId: r.videoId,
+        path: r.path,
+        time: r.time,
+        frame: r.frame,
+      });
       setCapturePulse((n) => n + 1);
       showTransient({ kind: 'success', text: '📷 캡처됨' });
     } catch (e) {
@@ -396,7 +532,7 @@ export default function App() {
       if (!usePlayerStore.getState().filename) return;
       const cur = usePlayerStore.getState().volume;
       const next = Math.max(0, Math.min(150, Math.round(cur + (e.deltaY < 0 ? 5 : -5))));
-      window.offcut.mpv.command('volume', next);
+      void setPlaybackVolume(next);
       showTransient({ kind: 'info', text: `🔊 ${next}%` });
     },
     [showTransient],
@@ -529,7 +665,8 @@ export default function App() {
     const s = usePlayerStore.getState();
     if (!s.filename) return;
     // Only this video's captures become markers.
-    const captures = useCaptureStore.getState().captures.filter((c) => c.videoPath === s.filename);
+    const mediaKey = currentMediaKey(s.videoId, s.filename);
+    const captures = useCaptureStore.getState().captures.filter((c) => matchesMedia(c, mediaKey));
     if (captures.length === 0) {
       setNotice({ kind: 'info', text: '내보낼 캡처가 없습니다. S 키로 먼저 캡처하세요.' });
       return;
@@ -554,7 +691,13 @@ export default function App() {
     const v = s.ffprobe?.streams.find((x) => x.codec_type === 'video');
     const fps = (v && (evalRate(v.r_frame_rate) || evalRate(v.avg_frame_rate))) || 0;
     const frame = fps > 0 ? Math.round(s.position * fps) : null;
-    useNotesStore.getState().add({ videoPath: s.filename, time: s.position, frame, text: '' });
+    useNotesStore.getState().add({
+      videoPath: s.filename,
+      videoId: s.videoId,
+      time: s.position,
+      frame,
+      text: '',
+    });
     setPanelOpen(true);
   }, []);
 
@@ -562,7 +705,8 @@ export default function App() {
     async (format: NoteExportFormat) => {
       const s = usePlayerStore.getState();
       if (!s.filename) return;
-      const notes = useNotesStore.getState().notes.filter((n) => n.videoPath === s.filename);
+      const mediaKey = currentMediaKey(s.videoId, s.filename);
+      const notes = useNotesStore.getState().notes.filter((n) => matchesMedia(n, mediaKey));
       if (notes.length === 0) {
         setNotice({ kind: 'info', text: '내보낼 메모가 없습니다.' });
         return;
@@ -870,7 +1014,6 @@ export default function App() {
   });
 
   // ---- Render ----
-  const hideUI = filename && !uiVisible;
   const sideHidden = isFullscreen || !panelOpen;
 
   return (
@@ -947,12 +1090,13 @@ export default function App() {
             <StartScreen
               onOpenDialog={() => openStandaloneFile()}
               onOpenFile={openStandaloneFile}
-              onOpenUpdates={() => setUpdateOpen(true)}
+              onOpenUpdates={openUpdatesManually}
             />
           ) : (
             <div
               ref={videoAreaRef}
               className={`absolute inset-x-0 bottom-0 bg-black ${noticeRow ? 'top-12' : 'top-0'}`}
+              style={videoAreaStyle}
               onClick={handleVideoClick}
               onDoubleClick={handleVideoDoubleClick}
               onContextMenu={handleVideoContextMenu}
@@ -975,6 +1119,7 @@ export default function App() {
       </div>
 
       <div
+        ref={controlbarRef}
         className={`transition-opacity duration-300 ${
           hideUI ? 'opacity-0 pointer-events-none' : 'opacity-100'
         } ${isFullscreen ? 'absolute bottom-0 left-0 right-0 z-30 bg-bg-base/80 backdrop-blur' : ''}`}
@@ -994,6 +1139,14 @@ export default function App() {
           onExportGif={handleExportGif}
         />
       </div>
+
+      {!isFullscreen && (
+        <div className="shrink-0 border-t border-white/10 bg-bg-surface px-2 py-1">
+          <div className="mx-auto max-w-[840px]">
+            <PromoBanner banner={HORIZONTAL_BANNER} rounded="rounded-sm" />
+          </div>
+        </div>
+      )}
 
       {dragOver && (
         <div className="absolute inset-0 bg-black/70 border-4 border-dashed border-accent flex items-center justify-center text-2xl font-semibold pointer-events-none z-40">
@@ -1050,10 +1203,14 @@ export default function App() {
         onClose={() => setHelpOpen(false)}
         onOpenUpdates={() => {
           setHelpOpen(false);
-          setUpdateOpen(true);
+          openUpdatesManually();
         }}
       />
-      <UpdateModal open={updateOpen} onClose={() => setUpdateOpen(false)} />
+      <UpdateModal
+        open={updateOpen}
+        onClose={() => setUpdateOpen(false)}
+        initialCheck={updateInitialCheck}
+      />
       <CapturePreviewModal
         capture={previewCapture}
         onClose={() => setPreviewCapture(null)}

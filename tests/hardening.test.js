@@ -7,7 +7,6 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { createExternalOpener, parseOfficialUrl, RELEASES_URL } = require('../electron/external-url.js');
-const { checkLatestRelease } = require('../electron/update-check.js');
 const { chooseXmpTarget } = require('../electron/xmp.js');
 const { prepareReleaseAssets } = require('../scripts/release-assets.js');
 
@@ -57,20 +56,10 @@ test('외부 링크: 연타는 한 번만 열고, 다른 주소는 거부한다'
   await assert.rejects(open('https://example.com/'), /공식 사이트만/);
 });
 
-test('수동 업데이트 확인: 공개한 태그 형식, 버전 비교, 실패 전달', async () => {
-  const check = (tag, currentVersion = '0.3.0', ok = true) => checkLatestRelease({
-    currentVersion,
-    fetchImpl: async () => ({ ok, status: ok ? 200 : 403, json: async () => ({ tag_name: tag }) }),
-  });
-  assert.deepEqual(await check('icons-20261024-v0.3.0'), { latestVersion: '0.3.0', updateAvailable: false });
-  assert.deepEqual(await check('v0.10.0', '0.9.9'), { latestVersion: '0.10.0', updateAvailable: true });
-  assert.equal((await check('v0.2.9')).updateAvailable, false);
-  assert.equal((await check('manual-20261023-v0.3.0')).latestVersion, '0.3.0');
-  assert.equal((await check('v0.3.1')).updateAvailable, true);
-  for (const tag of ['nightly', 'beta-v9.9.9', 'icons-v9.9.9', 'evil-20261024-v9.9.9', 'v1.2.3-rc1', 'icons-20261024-9.9.9']) {
-    await assert.rejects(check(tag), /버전 정보/, tag);
-  }
-  await assert.rejects(check('v1.0.0', '0.3.0', false), /HTTP 403/);
+test('업데이트 확인: 자동 설치용 GitHub releases API 대신 공용 version.json 을 사용한다', () => {
+  const source = read('electron/update-check.js');
+  assert.match(source, /raw\.githubusercontent\.com\/gyqls051-arch\/SsakSsak-Player\/main\/version\.json/);
+  assert.ok(!source.includes('api.github.com/repos'));
 });
 
 test('XMP 저장: 새 파일 안내, 덮어쓰기 선택, 취소', async () => {
