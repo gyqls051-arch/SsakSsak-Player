@@ -9,8 +9,8 @@
 > 싹싹김치 프리웨어 라이선스의 유료 판매 · 재배포 제한은 **앱 자체 코드에만** 적용되며, 이 두 구성 요소에는 적용되지 않습니다.
 > mpv 와 FFmpeg 는 각 라이선스가 허용하는 대로 (유료 배포를 포함해) 자유롭게 복제 · 수정 · 재배포할 수 있습니다.
 
-> ⚠️ **대응 소스 상태: 미완료.** 아래 링크만으로는 번들된 mpv · FFmpeg 실행 파일에 대응하는 **완전한** 소스를 받을 수 없습니다.
-> 무엇이 빠졌고 무엇을 정해야 하는지는 [오너 결정 항목](#오너-결정-항목--대응-소스-미완료)에 적었습니다.
+> ⚠️ **대응 소스 상태: 미완료.** 번들된 mpv · FFmpeg 의 소스 리비전을 특정해 모아 두었지만 **아직 공개하지 않았습니다.**
+> 아래 링크만으로는 완전한 소스를 받을 수 없습니다. 남은 일은 [오너 결정 항목](#오너-결정-항목--대응-소스-미완료)에 적었습니다.
 > 이 항목이 끝나기 전에는 새 설치 파일을 공개하지 않습니다.
 
 ---
@@ -33,10 +33,14 @@
   - 정적 포함 libplacebo (`v7.387.0`): https://github.com/haasn/libplacebo/tree/v7.387.0
   - 정적 포함 LuaJIT (`2.1.1793383622`): https://github.com/LuaJIT/LuaJIT/tree/ea9eb7edb5eac4a9d175d74523db34fac0fa5180
   - 정적 포함 uchardet (`v0.0.8`, 빌드 스크립트가 태그를 고정): https://gitlab.freedesktop.org/uchardet/uchardet/-/tree/v0.0.8
-- **리비전을 특정하지 못한 소스**: 빌드 스크립트가 당시의 최신 커밋이나 고정되지 않은 이미지를 가져온 것
-  - libsixel, libarchive (`3.9.0dev`), subrandr, mujs (meson wrap)
-  - 빌드 이미지 `ghcr.io/btbn/ffmpeg-builds/win64-gpl:latest` 에 든 정적 라이브러리 전부
-    (FFmpeg 빌드 설정에 켜져 있는 libx264 · libx265 · libass · libbluray · libdvdread · libdvdnav · rubberband 등)와 그 패치
+- **빌드 기록과 대조해 특정한 소스** (근거는 [대응 소스 조사](docs/대응-소스-조사.md)):
+  - libsixel: https://github.com/saitoha/libsixel/tree/f0b705a365563c56f977afaca73997ca68669c62
+  - libarchive: https://github.com/libarchive/libarchive/tree/2774b74cb7269c9b5fa89e7d876b11d5a729c421
+  - subrandr: https://github.com/afishhh/subrandr/tree/a41311bb5e382abcc47ef141e2ea1098d22a8d58
+  - mujs: https://github.com/ArtifexSoftware/mujs/tree/1.3.8 (meson wrap 1.3.8-1)
+  - 빌드 이미지의 정적 라이브러리(libx264 · libx265 · libass · libbluray · libdvdread · libdvdnav · rubberband 등)와 패치:
+    https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/c63bb308a1de656b425c132a8102f8fd5389afc5
+    (이미지는 더 이상 받을 수 없어, 실행 파일에 적힌 라이브러리 버전으로 특정한 간접 확인)
 - **사용 방식**:
   - `mpv.exe`는 별도 프로세스로 실행되며, `node-mpv` 라이브러리가 JSON IPC로 통신
   - 본 앱과 mpv는 동적/정적 링크 관계가 아니며, 표준 IPC 인터페이스로만 통신
@@ -56,8 +60,8 @@
 - **확인된 소스**:
   - FFmpeg: https://github.com/FFmpeg/FFmpeg/tree/b19b76de5528db185d0887a931957afbb16d3194
   - 빌드 스크립트 · 패치: https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45
-- **아직 모으지 못한 소스**: DLL 안에 정적으로 들어간 라이브러리(libass · libbluray · libplacebo · gmp · libssh 등)의 원본.
-  위 빌드 스크립트의 `scripts.d/` 가 가져올 주소와 커밋을 적고 있으나, 실제 소스 묶음을 내려받아 대조하지 않았습니다.
+- **DLL 안에 정적으로 들어간 라이브러리** (libass · libbluray · libplacebo · gmp · libssh 등): 위 빌드 스크립트의 `scripts.d/` 가
+  가져오는 원본을 모두 모았습니다. 아직 공개하지 않았고, 모은 소스로 다시 빌드해 보지는 않았습니다.
 - **사용 방식**:
   - `ffmpeg.exe`, `ffprobe.exe`는 `child_process.spawn`으로 별도 프로세스 호출
   - 본 앱과 FFmpeg는 파일 시스템 + stdin/stdout으로만 통신
@@ -163,7 +167,7 @@ Electron에 번들된 Chromium은 다음 라이선스를 따릅니다:
 코드와 문서만으로는 끝낼 수 없어 배포 책임자가 정해야 하는 일입니다. **끝나기 전에는 새 설치 파일을 공개하지 않습니다.**
 
 1. **바이너리를 어떻게 할지** — 아래 중 하나
-   - (가) 지금 바이너리를 유지하고, 위에서 '특정하지 못한' 소스의 리비전과 당시 빌드 이미지를 mpv · FFmpeg-Builds 쪽에서 확보한다.
+   - (가) 지금 바이너리를 유지하고, 모아 둔 소스를 공개한다. **(추천 — 비교는 [대응 소스 조사](docs/대응-소스-조사.md))**
    - (나) 모든 소스의 리비전을 고정해 직접 빌드한다. 무엇이 들어갔는지 확실히 알 수 있다.
    - (다) 대응 소스를 함께 제공하는 다른 빌드로 바꾼다.
 2. **소스 묶음을 어디에 둘지** — mpv · FFmpeg, 정적으로 포함된 라이브러리, 패치, 빌드 스크립트를 모은 압축 파일을
