@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrentMedia, usePlayerStore } from '../store/playerStore';
-import { useSettingsStore, type PlayMode } from '../store/settingsStore';
+import { PLAYMODE_LABEL, useSettingsStore, type PlayMode } from '../store/settingsStore';
 import { useCaptureStore } from '../store/captureStore';
 import { useNotesStore } from '../store/notesStore';
 import { SPEED_STEPS } from '../hooks/useKeyBindings';
 import { formatTime } from '../utils/format';
 import { useSeekThumbnail } from '../hooks/useSeekThumbnail';
 import { useWaveform } from '../hooks/useWaveform';
-import { useAccentColor } from '../hooks/useAccentColor';
 import { setSpeed as setPlaybackSpeed, setVolume as setPlaybackVolume, toggleMute } from '../utils/playbackCommands';
 import { matchesMedia } from '../utils/mediaIdentity';
+import Icon, { type IconName } from './Icon';
 
 function snapSpeed(value: number): number {
   let nearest = SPEED_STEPS[0];
@@ -24,12 +24,14 @@ function snapSpeed(value: number): number {
   return nearest;
 }
 
-const PLAYMODE_META: Record<PlayMode, { icon: string; label: string }> = {
-  none: { icon: '→‖', label: '재생 후 정지' },
-  next: { icon: '⏭', label: '다음 파일 자동 재생' },
-  'loop-all': { icon: '🔁', label: '전체 반복' },
-  'loop-one': { icon: '🔂', label: '한 파일 반복' },
+const PLAYMODE_ICON: Record<PlayMode, IconName> = {
+  none: 'stopAfter',
+  next: 'playNext',
+  'loop-all': 'repeat',
+  'loop-one': 'repeatOne',
 };
+/** 진행 막대 위 소리 파형 색 (tailwind 의 onstage.mute). */
+const WAVEFORM_RGB = '180,178,184';
 
 // Map upward mouse distance (px) to a sensitivity factor for fine scrubbing —
 // near the bar = 1.0 (normal), far above = down to ~0.05 (frame-by-frame feel).
@@ -46,6 +48,10 @@ interface Props {
   copyPulse: number;
   onTogglePanel: () => void;
   panelOpen: boolean;
+  isFullscreen: boolean;
+  /** 재생목록의 앞 · 뒤 영상. 없으면 null. */
+  onPrevFile: (() => void) | null;
+  onNextFile: (() => void) | null;
   onToggleLoopAB: () => void;
   onClearAB: () => void;
   onExtractClip: () => void;
@@ -61,6 +67,9 @@ export default function ControlBar({
   copyPulse,
   onTogglePanel,
   panelOpen,
+  isFullscreen,
+  onPrevFile,
+  onNextFile,
   onToggleLoopAB,
   onClearAB,
   onExtractClip,
@@ -119,8 +128,7 @@ export default function ControlBar({
   }, [copyPulse]);
 
   const seekThumb = useSeekThumbnail(filename, hoverState?.time ?? null);
-  const { accentRgb } = useAccentColor();
-  const waveform = useWaveform(filename, accentRgb, duration);
+  const waveform = useWaveform(filename, WAVEFORM_RGB, duration);
 
   const disabled = !filename;
   const displayTime = dragTime ?? position;
@@ -270,64 +278,70 @@ export default function ControlBar({
   const canExtract = inPoint !== null && outPoint !== null && outPoint > inPoint;
 
   return (
-    <footer className="px-3 pt-2.5 pb-2 border-t border-white/10 bg-bg-surface space-y-2 select-none">
+    <footer className="select-none px-4 pb-2.5 pt-3">
       {hasAB && (
-        <div className="flex items-center gap-2 text-[10px] font-mono">
-          <span className="text-yellow-300">
-            <span className="text-white/40">In</span> {inPoint !== null ? formatTime(inPoint) : '–'}
-            <span className="mx-1 text-white/30">·</span>
-            <span className="text-white/40">Out</span> {outPoint !== null ? formatTime(outPoint) : '–'}
-            {canExtract && (
-              <span className="ml-2 text-white/40">({formatTime(outPoint! - inPoint!)})</span>
-            )}
+        <div className="mb-3 flex flex-wrap items-center gap-1.5 text-sm">
+          <span className="mr-1.5 whitespace-nowrap tabular-nums tracking-normal">
+            <span className="text-onstage-mute">구간</span>{' '}
+            <b className="text-mark">
+              {inPoint !== null ? formatTime(inPoint) : '시작 없음'} – {outPoint !== null ? formatTime(outPoint) : '끝 없음'}
+            </b>
+            {canExtract && <span className="ml-1.5 text-onstage-mute">{formatTime(outPoint! - inPoint!)}</span>}
           </span>
           {canExtract && (
             <>
               <button
                 onClick={onToggleLoopAB}
-                className={`px-2 py-0.5 rounded transition ${loopAB ? 'bg-yellow-400/30 text-yellow-200' : 'bg-white/5 hover:bg-white/10 text-white/60'}`}
+                aria-pressed={loopAB}
+                className={`stage-btn ${loopAB ? 'bg-mark text-ink hover:bg-mark' : ''}`}
                 title="A-B 구간 반복 (Ctrl+R)"
               >
-                ↻ 반복 {loopAB ? 'ON' : 'OFF'}
+                <Icon name="repeat" size={16} />
+                {loopAB ? '반복 중' : '반복'}
               </button>
               <button
                 onClick={onExtractClip}
-                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/60"
-                title="구간 무손실 잘라내기 — 빠름, 키프레임 단위 (Ctrl+Shift+S)"
+                className="stage-btn"
+                title="구간 무손실 자르기 — 빠름, 키프레임 단위 (Ctrl+Shift+S)"
               >
-                ✂ 무손실
+                <Icon name="cut" size={16} />
+                무손실 자르기
               </button>
               <button
                 onClick={onExportClip}
-                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/60"
+                className="stage-btn"
                 title="구간 내보내기 — 재인코딩, 프레임 정확 · 호환 MP4"
               >
-                🎬 출력
+                <Icon name="save" size={16} />
+                MP4
               </button>
               <button
                 onClick={onExportGif}
-                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/60"
+                className="stage-btn"
                 title="구간을 GIF/WebP 애니메이션으로 — 최대 30초 (디스코드/슬랙 첨부용)"
               >
-                🎞 GIF
+                <Icon name="film" size={16} />
+                GIF
               </button>
             </>
           )}
           <button
             onClick={onClearAB}
-            className="ml-auto px-2 py-0.5 text-white/40 hover:text-white"
-            title="지우기 (Shift+Backspace)"
+            className="stage-btn ml-auto bg-transparent text-onstage-mute"
+            title="구간 지우기 (Shift+Backspace)"
           >
             지우기
           </button>
         </div>
       )}
-      <div className="relative">
+      <div className="flex items-center gap-3">
+        <b className="min-w-[42px] text-sm tabular-nums tracking-normal">{formatTime(displayTime)}</b>
+        <div className="relative min-w-0 flex-1">
         {waveform && (
           <img
             src={waveform}
             alt=""
-            className="absolute inset-x-0 -top-5 h-5 w-full object-fill opacity-30 pointer-events-none select-none"
+            className="pointer-events-none absolute inset-x-0 bottom-[13px] h-4 w-full select-none object-fill opacity-25"
             draggable={false}
           />
         )}
@@ -368,15 +382,16 @@ export default function ControlBar({
             window.offcut.mpv.command('seek', e.deltaY < 0 ? 5 : -5, 'relative');
           }}
           style={{ touchAction: 'none' }}
-          className={`relative h-2 rounded-full bg-white/10 focus:outline-none focus:ring-2 focus:ring-accent/70 ${disabled ? 'opacity-30' : 'cursor-pointer'}`}
+          className={`relative h-5 rounded-full ${disabled ? 'opacity-30' : 'cursor-pointer'}`}
         >
+          <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-stage-3" />
           <div
-            className="absolute inset-y-0 left-0 bg-accent rounded-full pointer-events-none"
+            className="pointer-events-none absolute left-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-accent-dark"
             style={{ width: `${progressPct}%` }}
           />
           {duration > 0 && inPoint !== null && outPoint !== null && (
             <div
-              className={`absolute inset-y-0 pointer-events-none ${loopAB ? 'bg-yellow-400/30' : 'bg-yellow-400/15'}`}
+              className={`pointer-events-none absolute top-1/2 h-1.5 -translate-y-1/2 ${loopAB ? 'bg-mark/70' : 'bg-mark/40'}`}
               style={{
                 left: `${(Math.min(inPoint, outPoint) / duration) * 100}%`,
                 width: `${(Math.abs(outPoint - inPoint) / duration) * 100}%`,
@@ -385,16 +400,16 @@ export default function ControlBar({
           )}
           {duration > 0 && inPoint !== null && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 w-0.5 h-5 bg-yellow-400 pointer-events-none"
+              className="pointer-events-none absolute top-1/2 h-5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-mark"
               style={{ left: `${(inPoint / duration) * 100}%` }}
-              title={`In: ${formatTime(inPoint)} (I)`}
+              title={`구간 시작: ${formatTime(inPoint)} (I)`}
             />
           )}
           {duration > 0 && outPoint !== null && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 w-0.5 h-5 bg-yellow-400 pointer-events-none"
+              className="pointer-events-none absolute top-1/2 h-5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-mark"
               style={{ left: `${(outPoint / duration) * 100}%` }}
-              title={`Out: ${formatTime(outPoint)} (O)`}
+              title={`구간 끝: ${formatTime(outPoint)} (O)`}
             />
           )}
           {duration > 0 &&
@@ -405,7 +420,7 @@ export default function ControlBar({
                   e.stopPropagation();
                   seekTo(c.time);
                 }}
-                className="absolute top-0 w-px h-2 bg-white/50 hover:w-0.5 hover:bg-white transition-all cursor-pointer"
+                className="absolute top-1/2 h-2.5 w-0.5 -translate-y-1/2 cursor-pointer bg-onstage/70 transition-all hover:h-4 hover:bg-white"
                 style={{ left: `${Math.min(100, Math.max(0, (c.time / duration) * 100))}%` }}
                 title={`챕터: ${c.title || formatTime(c.time)}`}
               />
@@ -420,7 +435,7 @@ export default function ControlBar({
                     e.stopPropagation();
                     seekTo(c.time);
                   }}
-                  className="absolute top-1/2 -translate-y-1/2 w-0.5 h-4 bg-yellow-400 hover:w-1 hover:bg-yellow-300 transition-all cursor-pointer"
+                  className="absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-onstage ring-2 ring-stage transition-all hover:h-5"
                   style={{ left: `${left}%` }}
                   title={`캡처: ${formatTime(c.time)}`}
                 />
@@ -436,149 +451,190 @@ export default function ControlBar({
                     e.stopPropagation();
                     seekTo(n.time);
                   }}
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-sky-400 ring-1 ring-bg-surface hover:w-2.5 hover:h-2.5 hover:bg-sky-300 transition-all cursor-pointer"
+                  className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-memo ring-2 ring-stage transition-all hover:h-3.5 hover:w-3.5"
                   style={{ left: `${left}%` }}
                   title={`메모: ${n.text || formatTime(n.time)}`}
                 />
               );
             })}
+          {duration > 0 && (
+            <div
+              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-onstage"
+              style={{ left: `${progressPct}%` }}
+            />
+          )}
           {hoverState && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 w-px h-3.5 bg-white/60 pointer-events-none"
+              className="pointer-events-none absolute top-1/2 h-3.5 w-px -translate-y-1/2 bg-onstage/60"
               style={{ left: `${hoverState.x}px` }}
             />
           )}
         </div>
         {showFineHint && (
-          <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-accent pointer-events-none">
-            정밀 스크럽 ×{scrubSensitivity!.toFixed(2)}
+          <div className="pointer-events-none absolute -bottom-6 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-onstage px-3 py-0.5 text-[13px] font-bold tabular-nums text-ink">
+            정밀 이동 ×{scrubSensitivity!.toFixed(2)}
           </div>
         )}
       </div>
+        <span className="min-w-[42px] text-right text-sm tabular-nums tracking-normal text-onstage-mute">
+          {formatTime(duration)}
+        </span>
+      </div>
 
-      <div className="flex items-center gap-1.5">
-        <button
-          onClick={(e) =>
-            e.ctrlKey
-              ? window.offcut.mpv.command('seek', -5, 'relative')
-              : window.offcut.mpv.command('frameBackStep')
-          }
-          disabled={disabled}
-          className="ctrl-btn text-[10px] font-bold tracking-tight"
-          title="이전 프레임 (← / ,) · Ctrl+클릭: 5초 뒤로"
-        >
-          ◀1
-        </button>
-        <button
-          onClick={() => window.offcut.mpv.command('togglePause')}
-          disabled={disabled}
-          className="ctrl-btn w-10 h-10 text-base"
-          title="재생/일시정지 (Space)"
-        >
-          {paused ? '▶' : '❚❚'}
-        </button>
-        <button
-          onClick={(e) =>
-            e.ctrlKey
-              ? window.offcut.mpv.command('seek', 5, 'relative')
-              : window.offcut.mpv.command('frameStep')
-          }
-          disabled={disabled}
-          className="ctrl-btn text-[10px] font-bold tracking-tight"
-          title="다음 프레임 (→ / .) · Ctrl+클릭: 5초 앞으로"
-        >
-          1▶
-        </button>
-
-        <div className="text-xs font-mono text-white/70 tabular-nums ml-2 tracking-tight">
-          {formatTime(displayTime)}{' '}
-          <span className="text-white/30">/ {formatTime(duration)}</span>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => onPrevFile?.()}
+            disabled={!onPrevFile}
+            className="icon-btn"
+            title="재생목록의 이전 영상"
+            aria-label="이전 영상"
+          >
+            <Icon name="prev" />
+          </button>
+          <button
+            onClick={(e) =>
+              e.ctrlKey
+                ? window.offcut.mpv.command('seek', -5, 'relative')
+                : window.offcut.mpv.command('frameBackStep')
+            }
+            disabled={disabled}
+            className="icon-btn"
+            title="이전 프레임 (← / ,) · Ctrl+클릭: 5초 뒤로"
+            aria-label="이전 프레임"
+          >
+            <Icon name="framePrev" />
+          </button>
+          <button
+            onClick={() => window.offcut.mpv.command('togglePause')}
+            disabled={disabled}
+            className="mx-1 flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-accent-dark text-ink transition-colors hover:bg-[#b8aaea] disabled:opacity-35"
+            title="재생/일시정지 (Space)"
+            aria-label={paused ? '재생' : '일시정지'}
+          >
+            <Icon name={paused ? 'play' : 'pause'} size={24} />
+          </button>
+          <button
+            onClick={(e) =>
+              e.ctrlKey
+                ? window.offcut.mpv.command('seek', 5, 'relative')
+                : window.offcut.mpv.command('frameStep')
+            }
+            disabled={disabled}
+            className="icon-btn"
+            title="다음 프레임 (→ / .) · Ctrl+클릭: 5초 앞으로"
+            aria-label="다음 프레임"
+          >
+            <Icon name="frameNext" />
+          </button>
+          <button
+            onClick={() => onNextFile?.()}
+            disabled={!onNextFile}
+            className="icon-btn"
+            title="재생목록의 다음 영상"
+            aria-label="다음 영상"
+          >
+            <Icon name="next" />
+          </button>
+          <button
+            onClick={() => void toggleMute()}
+            disabled={disabled}
+            className="icon-btn ml-2"
+            title="음소거 (M)"
+            aria-label="음소거"
+            aria-pressed={muted}
+          >
+            <Icon name={muted ? 'muted' : 'volume'} />
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={150}
+            value={volume}
+            onChange={(e) => void setPlaybackVolume(Number(e.target.value))}
+            disabled={disabled}
+            aria-label="볼륨"
+            style={{ '--fill': `${(volume / 150) * 100}%` } as React.CSSProperties}
+            className="volume w-[84px] min-w-0 rounded-full"
+            title={`볼륨 ${Math.round(volume)}% (↑↓)`}
+          />
         </div>
 
-        <div className="flex-1" />
-
-        <button
-          onClick={onCapture}
-          disabled={disabled}
-          className={`ctrl-btn transition ${flashCap ? 'ring-2 ring-accent bg-accent/25 scale-110' : ''}`}
-          title="현재 프레임 캡처 (S)"
-        >
-          📷
-        </button>
-        <button
-          onClick={onCopyFrame}
-          disabled={disabled}
-          className={`ctrl-btn transition ${flashCopy ? 'ring-2 ring-accent bg-accent/25 scale-110' : ''}`}
-          title="현재 프레임 클립보드 복사"
-        >
-          📋
-        </button>
-        <button
-          onClick={onAddNote}
-          disabled={disabled}
-          className="ctrl-btn"
-          title="현재 위치에 메모 / 주석 (N)"
-        >
-          📝
-        </button>
-
-        <button
-          onClick={() => void toggleMute()}
-          disabled={disabled}
-          className="ctrl-btn"
-          title="음소거 (M)"
-        >
-          {muted ? '🔇' : '🔊'}
-        </button>
-        <input
-          type="range"
-          min={0}
-          max={150}
-          value={volume}
-          onChange={(e) => void setPlaybackVolume(Number(e.target.value))}
-          disabled={disabled}
-          className="w-24 accent-accent"
-          title={`볼륨 ${Math.round(volume)}% (↑↓)`}
-        />
-
-        <button
-          onClick={cyclePlayMode}
-          className={`ctrl-btn text-xs ${playMode !== 'none' ? 'bg-white/20' : ''}`}
-          title={`재생 모드: ${PLAYMODE_META[playMode].label} (클릭하여 변경)`}
-        >
-          {PLAYMODE_META[playMode].icon}
-        </button>
-
-        <select
-          value={snapSpeed(speed)}
-          onChange={(e) => void setPlaybackSpeed(Number(e.target.value))}
-          disabled={disabled}
-          className="ml-2 bg-white/5 hover:bg-white/10 text-white text-xs px-2 py-1 rounded border-none outline-none disabled:opacity-30"
-          title="재생 속도 ([ ])"
-        >
-          {SPEED_STEPS.map((s) => (
-            <option key={s} value={s} className="bg-bg-elevated">
-              {s}x
-            </option>
-          ))}
-        </select>
-
-        <button
-          onClick={() => window.offcut.window.toggleFullscreen()}
-          disabled={disabled}
-          className="ctrl-btn"
-          title="풀스크린 (F)"
-        >
-          ⛶
-        </button>
-
-        <button
-          onClick={onTogglePanel}
-          className={`ctrl-btn ${panelOpen ? 'bg-white/20' : ''}`}
-          title="사이드 패널 토글"
-        >
-          ☰
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={onCapture}
+            disabled={disabled}
+            className={`icon-btn min-[1080px]:mr-1 min-[1080px]:w-auto min-[1080px]:gap-1.5 min-[1080px]:px-3.5 ${
+              flashCap ? 'bg-accent-dark text-ink' : 'min-[1080px]:bg-stage-2 min-[1080px]:hover:bg-stage-3'
+            }`}
+            title="현재 프레임 캡처 (S)"
+            aria-label="현재 프레임 캡처"
+          >
+            <Icon name="camera" />
+            <span className="hidden text-sm font-semibold min-[1080px]:inline">캡처</span>
+          </button>
+          <button
+            onClick={onCopyFrame}
+            disabled={disabled}
+            className={`icon-btn ${flashCopy ? 'bg-accent-dark text-ink' : ''}`}
+            title="현재 프레임 클립보드 복사"
+            aria-label="현재 프레임 클립보드 복사"
+          >
+            <Icon name="copy" />
+          </button>
+          <button
+            onClick={onAddNote}
+            disabled={disabled}
+            className="icon-btn"
+            title="현재 위치에 메모 (N)"
+            aria-label="현재 위치에 메모"
+          >
+            <Icon name="note" />
+          </button>
+          <button
+            onClick={cyclePlayMode}
+            className="icon-btn"
+            title={`재생이 끝나면: ${PLAYMODE_LABEL[playMode]} (클릭하여 변경)`}
+            aria-label={`재생이 끝나면: ${PLAYMODE_LABEL[playMode]}`}
+          >
+            <Icon name={PLAYMODE_ICON[playMode]} />
+          </button>
+          <select
+            value={snapSpeed(speed)}
+            onChange={(e) => void setPlaybackSpeed(Number(e.target.value))}
+            disabled={disabled}
+            className="h-9 cursor-pointer appearance-none rounded-full bg-transparent px-2.5 text-center text-sm font-bold tabular-nums tracking-normal text-onstage hover:bg-stage-3 disabled:opacity-35"
+            title="재생 속도 ([ ])"
+            aria-label="재생 속도"
+          >
+            {SPEED_STEPS.map((s) => (
+              <option key={s} value={s} className="bg-stage-2 text-onstage">
+                {s}×
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => window.offcut.window.toggleFullscreen()}
+            disabled={disabled}
+            className="icon-btn"
+            title="전체 화면 (F)"
+            aria-label="전체 화면"
+            aria-pressed={isFullscreen}
+          >
+            <Icon name={isFullscreen ? 'shrink' : 'expand'} />
+          </button>
+          {!isFullscreen && (
+            <button
+              onClick={onTogglePanel}
+              className="icon-btn"
+              title={panelOpen ? '옆 목록 접기' : '옆 목록 펴기'}
+              aria-label="옆 목록"
+              aria-pressed={panelOpen}
+            >
+              <Icon name="list" />
+            </button>
+          )}
+        </div>
       </div>
     </footer>
   );

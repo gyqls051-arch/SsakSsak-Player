@@ -67,7 +67,7 @@ test('P6: mpv 임베딩 창은 Chromium 이 덧칠하지 않도록 투명하게 
 test('P7: 전체 화면 재생 UI는 mpv 창과 겹치지 않게 높이를 비워 둔다', () => {
   assert.match(appSource, /const fullscreenChrome = isFullscreen && !hideUI/);
   assert.match(appSource, /bottom:\s*fullscreenChrome \? controlbarHeight : 0/);
-  assert.match(appSource, /top:\s*noticeRow \|\| fullscreenChrome \? 48 : 0/);
+  assert.match(appSource, /top:\s*noticeRow \|\| fullscreenChrome \? 52 : 0/);
   assert.match(appSource, /fullscreenChrome}-\$\{controlbarHeight\}/);
 });
 
@@ -122,4 +122,22 @@ test('P12: IPC 거절은 Error 로 바꿔 보내고 캡처는 mpv 전에 쓰기 
   const probe = capture.indexOf("fs.promises.open(tempPath, 'w')");
   const shot = capture.indexOf('m.screenshotToFile(tempPath)');
   assert.ok(probe > 0 && shot > probe, '쓰기 시험이 mpv 호출보다 먼저여야 원인을 알 수 있다');
+});
+
+test('포장: 작업 표시줄 ID 는 설치 ID 와 같고, 파일 연결 이름과 설정 폴더 이름은 그대로다', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  assert.equal(pkg.build.appId, 'com.ssaksaak.player');
+  assert.ok(main.includes(`setAppUserModelId('${pkg.build.appId}')`));
+  assert.ok(!/app\.setName\(/.test(main));
+  for (const association of [pkg.build.fileAssociations].flat()) assert.equal(association.name, 'Video File');
+});
+
+test('포장: 글꼴은 앱 안에서 읽고 라이선스를 함께 담는다', () => {
+  const css = fs.readFileSync(path.join(root, 'src', 'index.css'), 'utf8');
+  assert.doesNotMatch(css, /https?:\/\//);
+  assert.match(css, /PretendardVariable\.woff2/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const brand = pkg.build.extraResources.find((entry) => entry.from === 'resources/brand');
+  assert.ok(brand.filter.includes('Pretendard-OFL.txt'));
 });

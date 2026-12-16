@@ -30,6 +30,71 @@ function isAllowedRendererUrl(value) {
   }
 }
 
+const TITLEBAR_HEIGHT = 52;
+// 창 단추(최소화 · 최대화 · 닫기)는 Windows 가 그린다. 바탕은 비워 화면의 제목 줄 색이 그대로 보인다.
+const CHROME = {
+  light: { symbolColor: '#19181e', background: '#ffffff' },
+  dark: { symbolColor: '#f4f3f1', background: '#151517' },
+};
+
+/** 밝은 시작 화면과 어두운 재생 화면에 창 단추 색을 맞춘다. 화면 배율이 바뀌면 높이도 따라간다. */
+function applyChrome(theme = state.chromeTheme) {
+  state.chromeTheme = theme === 'dark' ? 'dark' : 'light';
+  const win = state.mainWindow;
+  if (!win || win.isDestroyed()) return;
+  const { symbolColor, background } = CHROME[state.chromeTheme];
+  win.setTitleBarOverlay({
+    color: '#00000000',
+    symbolColor,
+    height: Math.round(TITLEBAR_HEIGHT * win.webContents.getZoomFactor()),
+  });
+  win.setBackgroundColor(background);
+}
+
+/** 화면 확대. 창이 좁으면 최소 폭(720)만큼 들어갈 때까지만 키우고, 창이 넓어지면 고른 배율로 돌아온다. */
+function applyZoom() {
+  const win = state.mainWindow;
+  if (!win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  state.zoomLevel ??= contents.getZoomLevel();
+  const [width, height] = win.getContentSize();
+  const room = Math.max(1, Math.min(width / 700, height / 440));
+  const level = Math.min(state.zoomLevel, Math.log(room) / Math.log(1.2));
+  if (Math.abs(level - contents.getZoomLevel()) < 0.001) return;
+  contents.setZoomLevel(level);
+  applyChrome();
+}
+
+// 기본 영문 메뉴와 함께 사라지는 단축키 가운데 창을 다루는 것만 남긴다.
+function handleWindowKeys(event, input) {
+  const win = state.mainWindow;
+  if (!win || input.type !== 'keyDown' || input.alt || input.meta) return;
+  if (!input.control) {
+    if (input.key !== 'F11' || input.shift) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) win.setFullScreen(!win.isFullScreen());
+    return;
+  }
+  const key = input.key.toLowerCase();
+  const step = { '+': 0.5, '=': 0.5, '-': -0.5, 0: 0 }[key];
+  if (step !== undefined) {
+    event.preventDefault();
+    const now = win.webContents.getZoomLevel();
+    state.zoomLevel = step === 0 ? 0 : Math.max(-1, Math.min(2.5, now + step));
+    applyZoom();
+    syncVideoBounds();
+  } else if (!input.shift && (key === 'w' || key === 'm')) {
+    event.preventDefault();
+    if (key === 'w') win.close();
+    else win.minimize();
+  }
+}
+
+/** 화면이 알려 주는 좌표는 배율이 걸린 값이라 창 좌표로 바꿀 때 곱한다. */
+function zoomFactor() {
+  return state.mainWindow.webContents.getZoomFactor();
+}
+
 function getVideoWindow() {
   if (state.videoWindow && !state.videoWindow.isDestroyed()) return state.videoWindow;
   if (!state.mainWindow) throw new Error('Main window not ready');
@@ -97,11 +162,12 @@ function syncVideoBounds() {
   if (!state.lastVideoBounds) return;
   const mc = state.mainWindow.getContentBounds();
   const b = state.lastVideoBounds;
+  const z = zoomFactor();
   state.videoWindow.setBounds({
-    x: Math.round(mc.x + b.x),
-    y: Math.round(mc.y + b.y),
-    width: Math.max(1, Math.round(b.width)),
-    height: Math.max(1, Math.round(b.height)),
+    x: Math.round(mc.x + b.x * z),
+    y: Math.round(mc.y + b.y * z),
+    width: Math.max(1, Math.round(b.width * z)),
+    height: Math.max(1, Math.round(b.height * z)),
   });
   applyVideoVisibility();
 }
@@ -143,8 +209,8 @@ function getPreviewWindow() {
   const html = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 #wrap{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;box-sizing:border-box}
-#t{width:176px;height:99px;object-fit:cover;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:#000;box-shadow:0 6px 22px rgba(0,0,0,.75)}
-#l{margin-top:4px;padding:1px 7px;border-radius:4px;background:rgba(0,0,0,.85);color:#fff;font:600 11px ui-monospace,Consolas,monospace}
+#t{width:176px;height:99px;object-fit:cover;border-radius:12px;border:2px solid #f4f3f1;box-sizing:border-box;background:#000}
+#l{margin-top:5px;padding:2px 10px;border-radius:99px;background:#f4f3f1;color:#19181e;font:700 13px 'Segoe UI','Malgun Gothic',sans-serif}
 </style><div id="wrap"><img id="t" alt=""><div id="l"></div></div>`;
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   win.on('closed', () => {
@@ -161,8 +227,9 @@ function showSeekPreview(p) {
   const W = 200;
   const H = 150;
   const mc = state.mainWindow.getContentBounds();
-  let x = Math.round(mc.x + (Number(p.centerX) || 0) - W / 2);
-  const y = Math.round(mc.y + (Number(p.bottomY) || 0) - H);
+  const z = zoomFactor();
+  let x = Math.round(mc.x + (Number(p.centerX) || 0) * z - W / 2);
+  const y = Math.round(mc.y + (Number(p.bottomY) || 0) * z - H);
   x = Math.max(mc.x, Math.min(x, mc.x + mc.width - W));
   win.setBounds({ x, y, width: W, height: H });
 
@@ -326,8 +393,10 @@ async function createMainWindow() {
     height: savedWindowState?.height ?? 800,
     minWidth: 720,
     minHeight: 480,
-    backgroundColor: '#0a0a0a',
+    backgroundColor: CHROME.light.background,
     title: '싹싹김치 플레이어',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#00000000', symbolColor: CHROME.light.symbolColor, height: TITLEBAR_HEIGHT },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -343,6 +412,7 @@ async function createMainWindow() {
 
   state.quitPrompt = createWindowQuitPrompt(state.mainWindow);
 
+  state.mainWindow.webContents.on('before-input-event', handleWindowKeys);
   state.mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   state.mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedRendererUrl(targetUrl)) event.preventDefault();
@@ -375,6 +445,7 @@ async function createMainWindow() {
     scheduleWindowStateSave(state.mainWindow);
   });
   state.mainWindow.on('resize', () => {
+    applyZoom();
     syncVideoBounds();
     scheduleWindowStateSave(state.mainWindow);
   });
@@ -427,6 +498,7 @@ async function createMainWindow() {
 }
 
 module.exports = {
+  applyChrome,
   createMainWindow,
   currentWork,
   getVideoWindow,

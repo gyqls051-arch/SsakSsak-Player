@@ -24,10 +24,10 @@ interface Props {
 type Tab = 'info' | 'captures' | 'folder' | 'notes';
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'info', label: '정보' },
+  { id: 'folder', label: '재생목록' },
   { id: 'notes', label: '메모' },
   { id: 'captures', label: '캡처' },
-  { id: 'folder', label: '폴더' },
+  { id: 'info', label: '정보' },
 ];
 
 export default function SidePanel({
@@ -40,7 +40,7 @@ export default function SidePanel({
   onAddNote,
   onExportNotes,
 }: Props) {
-  const [tab, setTab] = useState<Tab>('info');
+  const [tab, setTab] = useState<Tab>('folder');
   const media = useCurrentMedia();
   const captureCount = useCaptureStore(
     (s) => s.captures.filter((c) => matchesMedia(c, media)).length,
@@ -48,6 +48,7 @@ export default function SidePanel({
   const noteCount = useNotesStore((s) => s.notes.filter((n) => matchesMedia(n, media)).length);
   const lastAddedNote = useNotesStore((s) => s.lastAddedId);
   const folder = usePlaylistStore((s) => s.folder);
+  const fileCount = usePlaylistStore((s) => s.files.length);
   const secret = useSettingsStore((s) => s.secret);
 
   // Jump to the folder tab whenever a folder is loaded.
@@ -61,13 +62,11 @@ export default function SidePanel({
   }, [lastAddedNote]);
 
   const tabClass = (t: Tab) =>
-    `flex-1 py-2.5 text-xs transition -outline-offset-2 ${
-      tab === t
-        ? 'text-white border-b-2 border-accent -mb-px'
-        : 'text-white/60 hover:text-white/80'
+    `flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 text-sm font-bold transition-colors ${
+      tab === t ? 'bg-accent-soft text-accent-ink' : 'text-mute hover:bg-fog hover:text-ink'
     }`;
 
-  const counts: Partial<Record<Tab, number>> = { notes: noteCount, captures: captureCount };
+  const counts: Partial<Record<Tab, number>> = { folder: fileCount, notes: noteCount, captures: captureCount };
 
   // WAI-ARIA 탭: Tab 키로는 고른 탭 하나만 지나가고, 화살표 · Home · End 로 옮긴다.
   const handleTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -86,9 +85,9 @@ export default function SidePanel({
   };
 
   return (
-    <aside className="w-80 shrink-0 border-l border-white/10 bg-bg-surface flex flex-col">
+    <aside className="daylight flex h-full min-h-0 flex-col overflow-hidden rounded-3xl bg-paper text-ink">
       <div
-        className="flex border-b border-white/5"
+        className="flex shrink-0 justify-between gap-0.5 px-2 pb-2 pt-3"
         role="tablist"
         aria-label="사이드 패널"
         onKeyDown={handleTabKey}
@@ -104,13 +103,13 @@ export default function SidePanel({
             onClick={() => setTab(id)}
             className={tabClass(id)}
           >
-            {label} {!!counts[id] && <span className="text-accent">{counts[id]}</span>}
+            {label} {!!counts[id] && <span className="text-[13px] font-semibold tabular-nums">{counts[id]}</span>}
           </button>
         ))}
       </div>
       {secret && tab !== 'info' && (
-        <p role="status" className="px-3 py-2 text-[11px] leading-relaxed text-white/70 border-b border-white/5">
-          시크릿 모드예요. {tab === 'folder' ? '폴더 목록은' : tab === 'notes' ? '새 메모는' : '새 캡처 목록은'} 저장하지 않아서
+        <p role="status" className="mx-3 mb-2 rounded-2xl bg-fog px-3 py-2 text-[13px] leading-snug text-mute">
+          시크릿 모드예요. {tab === 'folder' ? '재생목록은' : tab === 'notes' ? '새 메모는' : '새 캡처 목록은'} 저장하지 않아서
           앱을 끄면 사라져요.{tab === 'captures' && ' 캡처한 이미지 파일은 캡처 폴더에 남아요.'}
         </p>
       )}

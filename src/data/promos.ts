@@ -3,7 +3,7 @@
 import exitImg from '../assets/banners/exit.png';
 import horizontalImg from '../assets/banners/horizontal.png';
 
-const PROMO_URL = 'https://www.offcut.dev';
+const PROMO_URL = 'https://www.offcut.dev/';
 
 export interface Banner {
   image: string;

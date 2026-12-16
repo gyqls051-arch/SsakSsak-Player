@@ -1,7 +1,6 @@
-import { useModalFocus } from '../hooks/useModalFocus';
+import Dialog from './Dialog';
 
 interface Props {
-  open: boolean;
   onClose: () => void;
   onOpenUpdates: () => void;
 }
@@ -11,8 +10,8 @@ const SECTIONS: Array<{ title: string; items: Array<[string, string]> }> = [
     title: '재생 · 일시정지',
     items: [
       ['Space · K', '재생 / 일시정지'],
-      ['Enter · F · Alt+Enter', '풀스크린 토글'],
-      ['Esc', '풀스크린 종료'],
+      ['Enter · F · F11 · Alt+Enter', '전체 화면 켜기 / 끄기'],
+      ['Esc', '전체 화면 끝내기'],
     ],
   },
   {
@@ -39,7 +38,7 @@ const SECTIONS: Array<{ title: string; items: Array<[string, string]> }> = [
     title: '볼륨',
     items: [
       ['↑ / ↓', '볼륨 ±5'],
-      ['M', '음소거 토글'],
+      ['M', '음소거 켜기 / 끄기'],
     ],
   },
   {
@@ -56,96 +55,73 @@ const SECTIONS: Array<{ title: string; items: Array<[string, string]> }> = [
     items: [
       ['S · Ctrl+E', '현재 프레임 캡처 (PNG/JPG)'],
       ['N', '현재 위치에 메모 추가'],
-      ['I · R', '구간 시작점 (In)'],
-      ['O · T', '구간 끝점 (Out)'],
-      ['Ctrl+R', 'A-B 구간 반복 토글'],
-      ['Shift+Backspace', 'In/Out 지우기'],
-      ['Ctrl+Shift+S', '구간 무손실 잘라내기 (lossless)'],
+      ['I · R', '구간 시작점'],
+      ['O · T', '구간 끝점'],
+      ['Ctrl+R', '구간 반복 켜기 / 끄기'],
+      ['Shift+Backspace', '구간 지우기'],
+      ['Ctrl+Shift+S', '구간 무손실 자르기'],
     ],
   },
   {
     title: '파일 · 도움말',
     items: [
       ['Ctrl+O', '영상 파일 열기'],
-      ['Ctrl+T', '항상 위 (📌) 토글'],
-      ['F1 · ?', '이 도움말 토글'],
+      ['Ctrl+T', '항상 위 켜기 / 끄기'],
+      ['F1 · ?', '이 도움말 열기'],
+      ['Ctrl + + / − / 0', '화면 크게 / 작게 / 원래대로'],
     ],
   },
   {
     title: '마우스',
     items: [
       ['클릭', '재생 / 일시정지 (영상 위)'],
-      ['더블 클릭', '풀스크린 토글'],
+      ['더블 클릭', '전체 화면 켜기 / 끄기'],
       ['휠 (영상 위)', '볼륨 ±5'],
-      ['휠 (재생바 위)', '5초 이동'],
-      ['재생바 위로 드래그', '정밀 스크럽 (멀어질수록 느려짐)'],
-      ['재생바 호버', '썸네일 + 시각 미리보기'],
+      ['휠 (진행 막대 위)', '5초 이동'],
+      ['진행 막대 위로 드래그', '정밀 스크럽 (멀어질수록 느려짐)'],
+      ['진행 막대 호버', '썸네일 + 시각 미리보기'],
     ],
   },
 ];
 
-export default function HelpModal({ open, onClose, onOpenUpdates }: Props) {
-  const ref = useModalFocus<HTMLDivElement>(open, onClose);
-  if (!open) return null;
+export default function HelpModal({ onClose, onOpenUpdates }: Props) {
   return (
-    <div
-      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-    >
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="help-title"
-        tabIndex={-1}
-        className="w-[560px] max-w-[90vw] max-h-[90vh] overflow-hidden flex flex-col bg-bg-surface border border-white/10 rounded-lg shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-5 py-3 border-b border-white/5 shrink-0">
-          <h2 id="help-title" className="text-sm font-semibold">
-            단축키
-          </h2>
-          <button
-            onClick={onClose}
-            aria-label="닫기"
-            className="text-white/60 hover:text-white text-lg"
-          >
-            ✕
-          </button>
-        </div>
-        <div className="p-5 space-y-5 overflow-y-auto flex-1 min-h-0">
-          {SECTIONS.map((sec) => (
-            <section key={sec.title}>
-              <h3 className="text-[10px] uppercase tracking-wider text-white/40 mb-2">
-                {sec.title}
-              </h3>
-              <div className="space-y-1">
-                {sec.items.map(([keys, desc]) => (
-                  <div key={keys} className="flex items-center justify-between gap-3 text-xs py-0.5">
-                    <span className="font-mono text-white/90 text-right">
-                      {keys.split(' · ').map((k, i, arr) => (
-                        <span key={k}>
-                          <kbd className="inline-block bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px]">
-                            {k}
-                          </kbd>
-                          {i < arr.length - 1 && <span className="text-white/30 mx-1">·</span>}
-                        </span>
-                      ))}
-                    </span>
-                    <span className="text-white/60 text-right shrink-0">{desc}</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-        <div className="px-5 py-3 border-t border-white/5 text-[11px] text-white/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span>한국어 입력 모드에서도 동작 · 단축키는 키 위치 기준</span>
-          <button onClick={onOpenUpdates} className="underline underline-offset-4 hover:text-white">
+    <Dialog
+      id="help"
+      title="단축키"
+      onClose={onClose}
+      closeOnBackdrop
+      width="max-w-[880px]"
+      footer={
+        <>
+          <span className="mr-auto self-center text-[13px] text-mute">한글 입력 상태에서도 자판 위치대로 동작해요</span>
+          <button onClick={onOpenUpdates} className="btn">
             버전 · 업데이트 확인
           </button>
-        </div>
+        </>
+      }
+    >
+      <div className="gap-x-10 min-[800px]:columns-2">
+        {SECTIONS.map((sec) => (
+          <section key={sec.title} className="mb-5 break-inside-avoid">
+            <h3 className="section-title mb-1">{sec.title}</h3>
+            <dl>
+              {sec.items.map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between gap-3 border-b border-rule/70 py-1.5 text-sm">
+                  <dt className="flex shrink-0 flex-wrap gap-1">
+                    {keys.split(' · ').map((k) => (
+                      <kbd key={k} className="rounded-md bg-fog px-1.5 py-0.5 font-sans text-[13px] font-bold tracking-normal">
+                        {k}
+                      </kbd>
+                    ))}
+                  </dt>
+                  <dd className="text-right text-mute">{desc}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
       </div>
-    </div>
+    </Dialog>
   );
 }

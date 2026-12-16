@@ -2,10 +2,6 @@ import { closeFailure, useDialogStore } from '../store/dialogStore';
 import { useModalFocus } from '../hooks/useModalFocus';
 import FailureDetail from './FailureDetail';
 
-const PANEL =
-  'w-[420px] max-w-[92vw] max-h-[90vh] overflow-y-auto overscroll-contain bg-bg-surface border border-white/10 rounded-lg shadow-2xl';
-const BACKDROP = 'fixed inset-0 bg-black/70 flex items-center justify-center z-[55] p-4';
-
 interface Props {
   /** 종료 팝업이 떠 있는 동안에는 숨기고, 닫히면 이어서 보여 준다. */
   suspended: boolean;
@@ -25,7 +21,7 @@ export default function DialogHost({ suspended }: Props) {
   return (
     <>
       {failure && (
-        <div className={BACKDROP}>
+        <div className="dialog-backdrop z-[55]">
           <div
             ref={failureRef}
             role="alertdialog"
@@ -33,21 +29,21 @@ export default function DialogHost({ suspended }: Props) {
             aria-labelledby="failure-title"
             aria-describedby="failure-body"
             tabIndex={-1}
-            className={PANEL}
+            className="dialog max-w-[460px]"
           >
-            <div className="p-5 space-y-3">
-              <h2 id="failure-title" className="text-sm font-semibold">
+            <div className="dialog-body pt-6 space-y-3">
+              <h2 id="failure-title" className="dialog-title text-[21px]">
                 {failure.title}
               </h2>
               <div id="failure-body">
                 <FailureDetail {...failure} />
               </div>
             </div>
-            <div className="flex justify-end gap-2 px-5 py-3 border-t border-white/5">
+            <div className="dialog-foot border-0 pt-0">
               <button
                 data-autofocus={failure.retry ? undefined : true}
                 onClick={closeFailure}
-                className="dialog-btn"
+                className="btn"
               >
                 닫기
               </button>
@@ -58,7 +54,7 @@ export default function DialogHost({ suspended }: Props) {
                     closeFailure();
                     failure.retry?.();
                   }}
-                  className="dialog-btn dialog-btn-primary"
+                  className="btn btn-primary"
                 >
                   다시 시도
                 </button>
@@ -68,7 +64,7 @@ export default function DialogHost({ suspended }: Props) {
         </div>
       )}
       {confirm && (
-        <div className={BACKDROP}>
+        <div className="dialog-backdrop z-[55]">
           <div
             ref={confirmRef}
             role="alertdialog"
@@ -76,21 +72,21 @@ export default function DialogHost({ suspended }: Props) {
             aria-labelledby="confirm-title"
             aria-describedby="confirm-body"
             tabIndex={-1}
-            className={PANEL}
+            className="dialog max-w-[460px]"
           >
-            <div className="p-5 space-y-2">
-              <h2 id="confirm-title" className="text-sm font-semibold">
+            <div className="dialog-body pt-6 space-y-3">
+              <h2 id="confirm-title" className="dialog-title text-[21px]">
                 {confirm.title}
               </h2>
-              <p id="confirm-body" className="text-xs leading-relaxed text-white/70 break-words">
+              <p id="confirm-body" className="break-words leading-relaxed text-mute">
                 {confirm.body}
               </p>
             </div>
-            <div className="flex justify-end gap-2 px-5 py-3 border-t border-white/5">
-              <button data-autofocus onClick={() => confirm.resolve(false)} className="dialog-btn">
+            <div className="dialog-foot border-0 pt-0">
+              <button data-autofocus onClick={() => confirm.resolve(false)} className="btn">
                 {confirm.cancelLabel ?? '취소'}
               </button>
-              <button onClick={() => confirm.resolve(true)} className="dialog-btn dialog-btn-danger">
+              <button onClick={() => confirm.resolve(true)} className={`btn ${confirm.harmless ? 'btn-primary' : 'btn-danger'}`}>
                 {confirm.confirmLabel}
               </button>
             </div>

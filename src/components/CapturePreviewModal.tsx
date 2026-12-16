@@ -1,5 +1,7 @@
 import type { Capture } from '../store/captureStore';
 import { useModalFocus } from '../hooks/useModalFocus';
+import Icon from './Icon';
+import FileName from './FileName';
 import { captureUrl, formatTimeMs } from '../utils/format';
 
 function basename(p: string): string {
@@ -24,44 +26,37 @@ export default function CapturePreviewModal({ capture, onClose, onRevealInFolder
       aria-modal="true"
       aria-label="캡처 크게 보기"
       tabIndex={-1}
-      className="fixed inset-0 bg-black/95 flex items-center justify-center z-50 cursor-zoom-out"
+      className="stage no-drag fixed inset-0 z-50 flex cursor-zoom-out flex-col items-center gap-3 bg-[#0f0f11] p-4 text-onstage"
       onClick={onClose}
     >
-      <img
-        src={captureUrl(capture.path, capture.createdAt)}
-        alt=""
-        className="max-w-[95vw] max-h-[92vh] object-contain shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      />
-
-      <div className="absolute top-4 left-4 right-4 flex items-center justify-between text-xs">
-        <div className="bg-black/60 backdrop-blur px-3 py-1.5 rounded font-mono text-white/90">
-          {formatTimeMs(capture.time)} · {basename(capture.path)}
+      <div className="flex w-full shrink-0 items-center justify-between gap-3 pr-[130px]">
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <b className="tabular-nums tracking-normal">{formatTimeMs(capture.time)}</b>
+          <FileName name={basename(capture.path)} className="text-onstage-mute" />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={(e) => {
               e.stopPropagation();
               onRevealInFolder(capture.path);
             }}
-            className="bg-black/60 hover:bg-black/80 backdrop-blur px-3 py-1.5 rounded text-white/90"
+            className="stage-btn"
           >
+            <Icon name="folder" size={17} />
             폴더 열기
           </button>
-          <button
-            onClick={onClose}
-            className="bg-black/60 hover:bg-black/80 backdrop-blur w-8 h-8 rounded text-white/90"
-            title="닫기 (Esc)"
-            aria-label="닫기"
-          >
-            ✕
+          <button onClick={onClose} className="icon-btn bg-stage-2" title="닫기 (Esc)" aria-label="닫기">
+            <Icon name="close" size={18} />
           </button>
         </div>
       </div>
-
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-[10px] text-white/40">
-        클릭 / Esc 로 닫기
-      </div>
+      <img
+        src={captureUrl(capture.path, capture.createdAt)}
+        alt=""
+        className="min-h-0 max-w-full flex-1 rounded-2xl object-contain"
+        onClick={(e) => e.stopPropagation()}
+      />
+      <p className="shrink-0 text-[13px] text-onstage-mute">빈 곳을 누르거나 Esc 로 닫기</p>
     </div>
   );
 }

@@ -205,6 +205,8 @@ declare global {
       toggleFullscreen: () => Promise<boolean>;
       isFullscreen: () => Promise<boolean>;
       setAlwaysOnTop: (flag: boolean) => Promise<boolean>;
+      /** 창 단추와 창 바탕을 밝은 시작 화면 / 어두운 재생 화면에 맞춘다. */
+      setTheme: (theme: 'light' | 'dark') => Promise<void>;
       onFullscreenChange: (handler: (value: boolean) => void) => () => void;
     };
     menu: {

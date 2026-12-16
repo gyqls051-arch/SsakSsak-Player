@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePlayerStore } from '../store/playerStore';
 import { askConfirm } from '../store/dialogStore';
-import { useModalFocus } from '../hooks/useModalFocus';
 import { formatTime, formatBytes } from '../utils/format';
 import { describeFailure, type FailureInfo } from '../utils/errors';
+import Dialog from './Dialog';
 import FailureDetail from './FailureDetail';
+import FileName from './FileName';
+import Icon from './Icon';
 
 interface Props {
   open: boolean;
@@ -197,94 +199,202 @@ export default function TranscodeModal({ open, onClose }: Props) {
     onClose();
   }, [phase, onClose]);
 
-  const ref = useModalFocus<HTMLDivElement>(open, handleClose);
-
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="transcode-title"
-        tabIndex={-1}
-        className="w-[560px] max-w-[90vw] max-h-[90vh] bg-bg-surface border border-white/10 rounded-lg shadow-2xl overflow-hidden flex flex-col"
-      >
-        <div className="flex items-center justify-between px-5 py-3 border-b border-white/5 shrink-0">
-          <h2 id="transcode-title" className="text-sm font-semibold">용량 줄이기 / 트랜스코딩</h2>
-          <button
-            onClick={handleClose}
-            disabled={phase === 'running'}
-            aria-label="닫기"
-            className="text-white/60 hover:text-white text-lg disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            ✕
+  const running = phase === 'running';
+  const percent = Math.round((progress?.ratio ?? 0) * 100);
+
+  const footer = (
+    <>
+      {phase === 'config' && (
+        <>
+          {estimatedSize !== null && (
+            <p className="mr-auto self-center text-sm text-mute">
+              예상 크기{' '}
+              <b className="text-base tabular-nums tracking-normal text-ink">약 {formatBytes(estimatedSize)}</b>
+              {inputSize > 0 && (
+                <span className="ml-1.5">원본의 {Math.round((estimatedSize / inputSize) * 100)}%</span>
+              )}
+            </p>
+          )}
+          <button onClick={handleClose} className="btn">
+            닫기
           </button>
-        </div>
+          <button
+            onClick={handleStart}
+            disabled={!filename || !outputDir || !outputName}
+            className="btn btn-primary"
+          >
+            변환 시작
+          </button>
+        </>
+      )}
+      {running && (
+        <button onClick={handleCancel} disabled={cancelling || committing} className="btn btn-danger">
+          변환 중단
+        </button>
+      )}
+      {phase === 'done' && result && (
+        <>
+          <button onClick={() => window.offcut.capture.reveal(result.path)} className="btn">
+            폴더 열기
+          </button>
+          <button onClick={() => window.offcut.shell.openPath(result.path)} className="btn">
+            파일 열기
+          </button>
+          <button onClick={handleClose} className="btn btn-primary">
+            닫기
+          </button>
+        </>
+      )}
+      {phase === 'error' && (
+        <>
+          <button
+            onClick={() => {
+              setSource(null);
+              setPhase('config');
+            }}
+            className="btn"
+          >
+            설정 바꾸기
+          </button>
+          <button onClick={handleStart} className="btn btn-primary">
+            다시 시도
+          </button>
+        </>
+      )}
+    </>
+  );
 
-        <div className="p-5 space-y-4 text-sm overflow-y-auto flex-1 min-h-0">
-          {!filename ? (
-            <p className="text-white/40 text-center py-8">먼저 영상 파일을 여세요</p>
-          ) : (
-            <>
-              <div>
-                <div className="text-xs text-white/40 mb-2">입력</div>
-                <div className="text-xs font-mono truncate text-white/70" title={filename}>
-                  {basename(filename)}
-                </div>
-                <div className="text-[10px] text-white/30 mt-0.5">
-                  {duration > 0 && `길이 ${formatTime(duration)} · `}
-                  {inputSize > 0 && `크기 ${formatBytes(inputSize)}`}
-                </div>
+  return (
+    <Dialog
+      id="transcode"
+      title="용량 줄이기"
+      onClose={handleClose}
+      closeDisabled={running}
+      width="max-w-[640px]"
+      footer={footer}
+    >
+      {!filename ? (
+        <p className="py-8 text-center text-mute">먼저 영상 파일을 여세요</p>
+      ) : (
+        <div className="space-y-5">
+          <div className="rounded-2xl bg-fog px-4 py-3">
+            <div title={filename}>
+              <FileName name={basename(filename)} className="font-bold" />
+            </div>
+            <p className="text-sm tabular-nums tracking-normal text-mute">
+              {duration > 0 && formatTime(duration)}
+              {duration > 0 && inputSize > 0 && ' · '}
+              {inputSize > 0 && formatBytes(inputSize)}
+            </p>
+          </div>
+
+          {running && progress && (
+            <div className="space-y-2">
+              <div className="flex items-end justify-between">
+                <b className="text-[28px] font-extrabold leading-none tabular-nums">{percent}%</b>
+                <span className="text-sm">
+                  {committing
+                    ? '파일 저장 중…'
+                    : cancelling
+                      ? '중단하는 중…'
+                      : eta !== null
+                        ? `남은 시간 ${formatTime(eta)}`
+                        : '변환 준비 중…'}
+                </span>
               </div>
+              <div
+                role="progressbar"
+                aria-label="변환 진행률"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="h-2 overflow-hidden rounded-full bg-fog-2"
+              >
+                <div
+                  className="h-full rounded-full bg-accent transition-[width] duration-300"
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+              <p className="text-sm tabular-nums tracking-normal text-mute">
+                {formatTime(progress.seconds)} / {formatTime(duration)}
+              </p>
+            </div>
+          )}
 
-              <div>
-                <div className="text-xs text-white/40 mb-2">프리셋</div>
-                <div className="space-y-1.5">
+          {phase === 'done' && result && (
+            <div className="space-y-2 rounded-2xl bg-done-soft px-4 py-3">
+              <p className="flex items-start gap-2 font-bold text-done" role="status">
+                <Icon name="check" />
+                {result.renamed
+                  ? '변환을 마쳤어요. 그사이 같은 이름의 파일이 생겨서 다른 이름으로 저장했어요'
+                  : '변환을 마쳤어요'}
+              </p>
+              <div title={result.path}>
+                <FileName name={basename(result.path)} className="text-sm" />
+              </div>
+              {result.backup && (
+                <p role="alert" className="break-all rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
+                  이전 파일을 원래 이름으로 되돌리지 못했어요. 이 파일에 그대로 있어요: {result.backup}
+                </p>
+              )}
+            </div>
+          )}
+
+          {phase === 'error' && failure && (
+            <div role="alert" className="space-y-2 rounded-2xl bg-danger-soft px-4 py-3">
+              <p className="font-bold text-danger">영상을 변환하지 못했어요</p>
+              <FailureDetail {...failure} />
+            </div>
+          )}
+
+          {notice && phase === 'config' && (
+            <p role="status" className="rounded-2xl bg-fog px-4 py-3">
+              {notice}
+            </p>
+          )}
+
+          {(phase === 'config' || running) && (
+            <>
+              <fieldset disabled={running} className={running ? 'opacity-50' : ''}>
+                <legend className="section-title mb-2">어디에 쓸 영상인가요?</legend>
+                <div className="grid gap-2 min-[560px]:grid-cols-2">
                   {presets.map((p) => (
                     <label
                       key={p.key}
-                      className={`block cursor-pointer rounded px-3 py-2 border transition ${
-                        presetKey === p.key
-                          ? 'bg-accent/10 border-accent/50'
-                          : 'bg-white/5 border-transparent hover:bg-white/10'
-                      } ${phase === 'running' ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      className={`flex cursor-pointer gap-2.5 rounded-2xl px-3.5 py-3 outline-offset-2 transition-colors has-[:focus-visible]:[outline:3px_solid_var(--focus)] ${
+                        presetKey === p.key ? 'bg-accent-soft' : 'bg-fog hover:bg-fog-2'
+                      }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="preset"
-                          value={p.key}
-                          checked={presetKey === p.key}
-                          onChange={(e) => setPresetKey(e.target.value)}
-                          disabled={phase === 'running'}
-                          className="accent-accent"
-                        />
-                        <span className="text-xs font-medium">{p.label}</span>
-                      </div>
-                      <p className="text-[10px] text-white/40 mt-0.5 ml-5">{p.description}</p>
+                      <input
+                        type="radio"
+                        name="preset"
+                        value={p.key}
+                        checked={presetKey === p.key}
+                        onChange={(e) => setPresetKey(e.target.value)}
+                        className="mt-0.5 h-4 w-4 shrink-0 outline-none"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold">{p.label}</span>
+                        <span className="block text-[13px] leading-snug text-mute">{p.description}</span>
+                      </span>
                     </label>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
-              <div>
-                <div className="text-xs text-white/40 mb-2">출력 위치</div>
+              <fieldset disabled={running} className={running ? 'opacity-50' : ''}>
+                <legend className="section-title mb-2">저장 위치</legend>
                 <div className="flex gap-2">
                   <input
                     value={outputDir}
                     aria-label="저장할 폴더"
                     spellCheck={false}
                     onChange={(e) => setCustomDir(e.target.value)}
-                    disabled={phase === 'running'}
-                    className="flex-1 px-2 py-1.5 text-xs font-mono bg-white/5 border border-white/10 rounded outline-none focus:border-accent disabled:opacity-50"
+                    className="field flex-1"
                   />
-                  <button
-                    onClick={handleChooseDir}
-                    disabled={phase === 'running'}
-                    className="px-3 py-1 text-xs bg-white/5 hover:bg-white/10 rounded disabled:opacity-30"
-                  >
+                  <button onClick={handleChooseDir} className="btn h-11">
                     찾아보기
                   </button>
                 </div>
@@ -293,165 +403,13 @@ export default function TranscodeModal({ open, onClose }: Props) {
                   aria-label="저장할 파일 이름"
                   spellCheck={false}
                   onChange={(e) => setOutputName(e.target.value)}
-                  disabled={phase === 'running'}
-                  className="w-full mt-2 px-2 py-1.5 text-xs font-mono bg-white/5 border border-white/10 rounded outline-none focus:border-accent disabled:opacity-50"
+                  className="field mt-2 w-full"
                 />
-              </div>
-
-              {estimatedSize !== null && phase === 'config' && (
-                <div className="flex items-center justify-between bg-white/5 rounded px-3 py-2 text-xs">
-                  <span className="text-white/40">예상 결과 크기</span>
-                  <span className="font-mono text-accent">
-                    ~{formatBytes(estimatedSize)}
-                    {inputSize > 0 && (
-                      <span className="text-white/40 ml-2">
-                        (원본의 {Math.round((estimatedSize / inputSize) * 100)}%)
-                      </span>
-                    )}
-                  </span>
-                </div>
-              )}
-
-              {phase === 'running' && progress && (
-                <div className="space-y-2 pt-2">
-                  <div
-                    role="progressbar"
-                    aria-label="변환 진행률"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(progress.ratio * 100)}
-                    className="h-2 rounded-full bg-white/10 overflow-hidden"
-                  >
-                    <div
-                      className="h-full bg-accent transition-[width] duration-300"
-                      style={{ width: `${Math.round(progress.ratio * 100)}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-[11px] font-mono text-white/60">
-                    <span>{Math.round(progress.ratio * 100)}%</span>
-                    <span>
-                      {formatTime(progress.seconds)} / {formatTime(duration)}
-                    </span>
-                    <span>
-                      {committing
-                        ? '파일 저장 중…'
-                        : cancelling
-                        ? '중단하는 중…'
-                        : eta !== null
-                          ? `남은 시간 ${formatTime(eta)}`
-                          : '변환 준비 중…'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {phase === 'done' && result && (
-                <div className="bg-emerald-900/30 border border-emerald-500/30 rounded p-3 space-y-2">
-                  <div className="text-xs text-emerald-300" role="status">
-                    {result.renamed
-                      ? '변환을 마쳤어요. 그사이 같은 이름의 파일이 생겨서 다른 이름으로 저장했어요'
-                      : '변환을 마쳤어요'}
-                  </div>
-                  <div className="text-[10px] font-mono truncate text-white/70" title={result.path}>
-                    {basename(result.path)}
-                  </div>
-                  {result.backup && (
-                    <p role="alert" className="text-xs leading-relaxed text-amber-200 break-all">
-                      이전 파일을 원래 이름으로 되돌리지 못했어요. 이 파일에 그대로 있어요: {result.backup}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {notice && phase === 'config' && (
-                <p
-                  role="status"
-                  className="bg-white/5 border border-white/10 rounded p-3 text-xs text-white/80"
-                >
-                  {notice}
-                </p>
-              )}
-
-              {phase === 'error' && failure && (
-                <div
-                  role="alert"
-                  className="bg-red-900/30 border border-red-500/30 rounded p-3 space-y-2"
-                >
-                  <p className="text-xs font-semibold">영상을 변환하지 못했어요</p>
-                  <FailureDetail {...failure} />
-                </div>
-              )}
+              </fieldset>
             </>
           )}
         </div>
-
-        <div className="px-5 py-3 border-t border-white/5 flex justify-end gap-2 shrink-0">
-          {phase === 'config' && (
-            <>
-              <button
-                onClick={handleClose}
-                className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
-              >
-                닫기
-              </button>
-              <button
-                onClick={handleStart}
-                disabled={!filename || !outputDir || !outputName}
-                className="px-4 py-1.5 text-xs rounded bg-accent hover:bg-accent-hover text-black font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
-              >
-                변환 시작
-              </button>
-            </>
-          )}
-          {phase === 'running' && (
-            <button
-              onClick={handleCancel}
-              disabled={cancelling || committing}
-              className="dialog-btn dialog-btn-danger disabled:opacity-40"
-            >
-              변환 중단
-            </button>
-          )}
-          {phase === 'done' && result && (
-            <>
-              <button
-                onClick={() => window.offcut.capture.reveal(result.path)}
-                className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
-              >
-                폴더 열기
-              </button>
-              <button
-                onClick={() => window.offcut.shell.openPath(result.path)}
-                className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
-              >
-                파일 열기
-              </button>
-              <button
-                onClick={handleClose}
-                className="px-4 py-1.5 text-xs rounded bg-accent hover:bg-accent-hover text-black font-semibold"
-              >
-                닫기
-              </button>
-            </>
-          )}
-          {phase === 'error' && (
-            <>
-              <button
-                onClick={() => {
-                  setSource(null);
-                  setPhase('config');
-                }}
-                className="px-4 py-1.5 text-xs rounded bg-white/5 hover:bg-white/10"
-              >
-                설정 바꾸기
-              </button>
-              <button onClick={handleStart} className="dialog-btn dialog-btn-primary">
-                다시 시도
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 }
