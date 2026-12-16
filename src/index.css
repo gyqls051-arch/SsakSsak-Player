@@ -2,12 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Pretendard Variable';
+  src: url('./assets/fonts/PretendardVariable.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
 :root {
-  /* CSS variables drive the accent color so the picker can change it at
-   * runtime without rebuilding. Tailwind's accent token reads --accent-rgb. */
-  --accent-rgb: 255 107 53;
-  --accent-hover-rgb: 255 133 86;
-  color-scheme: dark;
+  --focus: #4934c7;
+  color-scheme: light;
 }
 
 html,
@@ -21,16 +24,34 @@ body,
 body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  font-size: 15px;
+  font-weight: 520;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  word-break: keep-all;
 }
 
 button {
   cursor: pointer;
 }
 
+/* 어두운 재생 화면 둘레. 초점선도 어두운 면용 색으로 바뀐다. */
+.stage {
+  --focus: #f1cdff;
+  color-scheme: dark;
+}
+.daylight {
+  --focus: #4934c7;
+  color-scheme: light;
+}
+
 /* 키보드로 이동할 때만 보이는 포커스 표시 */
 :focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb));
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+.focus-inset:focus-visible {
+  outline-offset: -3px;
 }
 
 [role='dialog']:focus,
@@ -46,22 +67,134 @@ button {
   }
 }
 
+/* 제목 줄을 잡고 창을 옮긴다. 단추와 떠 있는 창 위에서는 옮겨지지 않는다. */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag,
+.drag button {
+  -webkit-app-region: no-drag;
+}
+/* Windows 가 그리는 창 단추 자리만큼 비운다. 전체 화면에서는 저절로 0 이 된다. */
+.window-controls-gap {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+}
+
 @layer components {
-  .ctrl-btn {
-    @apply w-8 h-8 rounded flex items-center justify-center bg-white/5 hover:bg-white/10 text-white text-sm transition disabled:opacity-30 disabled:cursor-not-allowed;
+  .btn {
+    @apply inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-fog-2 px-4 text-[15px] font-bold text-ink transition-colors hover:bg-[#dddbd5] disabled:cursor-not-allowed disabled:opacity-40;
   }
-  .dialog-btn {
-    @apply px-4 py-1.5 text-xs rounded bg-white/10 hover:bg-white/20 text-white;
+  .btn-primary {
+    @apply bg-ink text-white hover:bg-[#37353e];
   }
-  .dialog-btn-primary {
-    @apply bg-accent hover:bg-accent-hover text-black font-semibold;
+  .btn-line {
+    @apply border border-ink/30 bg-transparent hover:bg-ink/5;
   }
-  .dialog-btn-danger {
-    @apply bg-red-700 hover:bg-red-600 text-white font-semibold;
+  .btn-danger {
+    @apply bg-danger text-white hover:bg-[#8f1d1c];
+  }
+  .btn-text {
+    @apply bg-transparent px-2 font-semibold text-mute hover:bg-ink/5 hover:text-ink;
+  }
+  /* 어두운 면 위의 단추 */
+  .stage-btn {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-stage-2 px-3.5 text-sm font-semibold text-onstage transition-colors hover:bg-stage-3 disabled:cursor-not-allowed disabled:opacity-35;
+  }
+  .icon-btn {
+    @apply inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-transparent transition-colors hover:bg-[color-mix(in_srgb,currentColor_12%,transparent)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent;
+  }
+  .icon-btn[aria-pressed='true'] {
+    @apply bg-[color-mix(in_srgb,currentColor_16%,transparent)];
+  }
+  .field {
+    @apply h-11 min-w-0 rounded-[15px] border border-field bg-white px-3.5 text-[15px] text-ink disabled:bg-fog disabled:text-mute;
+  }
+  .dialog-backdrop {
+    @apply no-drag daylight fixed inset-0 z-50 flex items-center justify-center bg-[#151517]/70 p-4;
+  }
+  .dialog {
+    @apply flex max-h-full w-full flex-col overflow-hidden rounded-3xl bg-paper text-ink;
+  }
+  .dialog-head {
+    @apply flex shrink-0 items-center justify-between gap-3 px-6 pb-3 pt-5;
+  }
+  .dialog-title {
+    @apply text-2xl font-extrabold leading-tight tracking-tight;
+  }
+  .dialog-body {
+    @apply min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 pt-1;
+  }
+  .dialog-foot {
+    @apply flex shrink-0 flex-wrap justify-end gap-2 border-t border-rule px-6 py-4;
+  }
+  .section-title {
+    @apply text-base font-extrabold tracking-tight;
   }
 }
 
-/* range slider thin styling */
-input[type='range'] {
-  height: 4px;
+/* 켜고 끄는 스위치 */
+.switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex: none;
+  border-radius: 99px;
+  background: #77757c;
+  transition: background-color 0.12s;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.12s;
+}
+.switch[aria-checked='true'] {
+  background: #7b68c4;
+}
+.switch[aria-checked='true']::after {
+  transform: translateX(18px);
+}
+
+/* 볼륨 */
+.volume {
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+.volume::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9px;
+  background: linear-gradient(to right, #f4f3f1 var(--fill), #4a4a50 var(--fill));
+}
+.volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #f4f3f1;
+}
+.volume:disabled {
+  opacity: 0.35;
+}
+
+input[type='radio'],
+input[type='checkbox'] {
+  accent-color: #7b68c4;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 99px;
+  background: #a09ea5 content-box;
 }

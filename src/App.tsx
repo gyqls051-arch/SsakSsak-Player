@@ -5,8 +5,12 @@ import { neighborOf, usePlaylistStore } from './store/playlistStore';
 import { useNotesStore, type Note } from './store/notesStore';
 import type { NoteExportFormat } from './components/NotesTab';
 import { useCaptureStore, type Capture } from './store/captureStore';
+import appIcon from './assets/brand/icon.svg';
 import ControlBar from './components/ControlBar';
-import RecentFilesMenu from './components/RecentFilesMenu';
+import FileName from './components/FileName';
+import Icon, { Spinner } from './components/Icon';
+import RecentFilesModal from './components/RecentFilesModal';
+import SettingsModal from './components/SettingsModal';
 import SidePanel from './components/SidePanel';
 import TranscodeModal from './components/TranscodeModal';
 import HelpModal from './components/HelpModal';
@@ -38,7 +42,7 @@ import {
 import { currentMedia, matchesMedia, normPath, type MediaRef } from './utils/mediaIdentity';
 
 function basename(p: string | null) {
-  if (!p) return '파일이 열려있지 않습니다';
+  if (!p) return '';
   return p.split(/[\\/]/).pop() ?? p;
 }
 
@@ -102,7 +106,7 @@ export default function App() {
   const clearAB = usePlayerStore((s) => s.clearAB);
 
   const addCapture = useCaptureStore((s) => s.add);
-  const { add: addRecent } = useRecentFiles();
+  const { add: addRecent, files: recentFiles } = useRecentFiles();
   const secret = useSettingsStore((s) => s.secret);
   const toggleSecret = useSettingsStore((s) => s.toggleSecret);
 
@@ -111,6 +115,10 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [transcodeOpen, setTranscodeOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const closeRecent = useCallback(() => setRecentOpen(false), []);
+  const playlist = usePlaylistStore();
   const [previewCapture, setPreviewCapture] = useState<Capture | null>(null);
   const [updateOpen, setUpdateOpen] = useState(false);
   const updateOpenRef = useRef(updateOpen);
@@ -258,6 +266,8 @@ export default function App() {
   const overlayOpen =
     transcodeOpen ||
     helpOpen ||
+    settingsOpen ||
+    recentOpen ||
     updateOpen ||
     previewCapture !== null ||
     exitPrompt !== null ||
@@ -284,8 +294,9 @@ export default function App() {
   }, [loading]);
 
   // 전체 화면에서는 영상이 맨 위까지 차지해 알림이 mpv 창 뒤로 숨는다. 알림이 있는 동안만
-  // 창 모드의 상단 바와 같은 48px 을 비워 둔다.
-  const noticeRow = isFullscreen && (notice !== null || busy !== null || slowLoading);
+  // 창 모드의 제목 줄과 같은 52px 을 비워 둔다.
+  const noticeShown = notice !== null || busy !== null || slowLoading;
+  const noticeRow = isFullscreen && noticeShown;
   const controlbarRef = useRef<HTMLDivElement>(null);
   const [controlbarHeight, setControlbarHeight] = useState(0);
   useEffect(() => {
@@ -300,7 +311,7 @@ export default function App() {
   const fullscreenChrome = isFullscreen && !hideUI;
   const videoAreaStyle = isFullscreen
     ? {
-        top: noticeRow || fullscreenChrome ? 48 : 0,
+        top: noticeRow || fullscreenChrome ? 52 : 0,
         bottom: fullscreenChrome ? controlbarHeight : 0,
       }
     : undefined;
@@ -378,12 +389,14 @@ export default function App() {
                   title: '이 경로의 영상 파일이 바뀌었어요',
                   body: `이 경로에 연결된 캡처·메모 ${count}개가 있습니다. 바뀐 영상에도 이어서 연결할까요? 연결하지 않으면 이전 항목은 숨겨진 채 보관됩니다.`,
                   confirmLabel: '현재 영상에 연결',
+                  harmless: true,
                   cancelLabel: '연결하지 않기',
                 }
               : {
                   title: '예전에 메모한 영상과 같은 영상인가요?',
                   body: `크기와 일부 내용이 같은 영상에서 남긴 캡처·메모 ${count}개가 있습니다. 이전 위치: ${from} — 이름이나 위치를 바꾼 같은 영상이면 연결하세요. 연결하지 않아도 이전 항목은 그대로 보관됩니다.`,
                   confirmLabel: '같은 영상이에요, 연결',
+                  harmless: true,
                   cancelLabel: '연결하지 않기',
                 },
           ),
@@ -524,7 +537,7 @@ export default function App() {
         frame: r.frame,
       });
       setCapturePulse((n) => n + 1);
-      showTransient({ kind: 'success', text: '📷 캡처됨' });
+      showTransient({ kind: 'success', text: '캡처했어요' });
     } catch (e) {
       showFailure('화면을 캡처하지 못했어요', e);
     }
@@ -534,13 +547,13 @@ export default function App() {
     try {
       await window.offcut.capture.copyCurrent();
       setCopyPulse((n) => n + 1);
-      showTransient({ kind: 'success', text: '📋 클립보드에 복사됨' });
+      showTransient({ kind: 'success', text: '클립보드에 복사했어요' });
     } catch (e) {
       showFailure('화면을 복사하지 못했어요', e);
     }
   }, [showTransient]);
 
-  // 항상 위 (📌) 토글 — 세션 한정, 재시작 시 초기화.
+  // 항상 위 토글 — 세션 한정, 재시작 시 초기화.
   const handleTogglePin = useCallback(async () => {
     const next = await window.offcut.window.setAlwaysOnTop(!pinned);
     setPinned(next);
@@ -576,7 +589,7 @@ export default function App() {
       const cur = usePlayerStore.getState().volume;
       const next = Math.max(0, Math.min(150, Math.round(cur + (e.deltaY < 0 ? 5 : -5))));
       void setPlaybackVolume(next);
-      showTransient({ kind: 'info', text: `🔊 ${next}%` });
+      showTransient({ kind: 'info', text: `볼륨 ${next}%` });
     },
     [showTransient],
   );
@@ -592,7 +605,7 @@ export default function App() {
   const handleToggleLoopAB = useCallback(() => {
     const s = usePlayerStore.getState();
     if (s.inPoint === null || s.outPoint === null || s.outPoint <= s.inPoint) {
-      setNotice({ kind: 'info', text: 'In(I) / Out(O) 점을 먼저 설정하세요' });
+      setNotice({ kind: 'info', text: '구간 시작(I)과 끝(O)을 먼저 정하세요' });
       return;
     }
     setLoopAB(!s.loopAB);
@@ -603,7 +616,7 @@ export default function App() {
   const handleExtractClip = useCallback(async () => {
     const s = usePlayerStore.getState();
     if (!s.filename || s.inPoint === null || s.outPoint === null || s.outPoint <= s.inPoint) {
-      setNotice({ kind: 'info', text: 'In/Out 점을 먼저 설정하세요 (I / O)' });
+      setNotice({ kind: 'info', text: '구간 시작(I)과 끝(O)을 먼저 정하세요' });
       return;
     }
     const ext = s.filename.match(/\.[^.]+$/)?.[0] ?? '.mp4';
@@ -636,7 +649,7 @@ export default function App() {
   const handleExportClip = useCallback(async () => {
     const s = usePlayerStore.getState();
     if (!s.filename || s.inPoint === null || s.outPoint === null || s.outPoint <= s.inPoint) {
-      setNotice({ kind: 'info', text: 'In/Out 점을 먼저 설정하세요 (I / O)' });
+      setNotice({ kind: 'info', text: '구간 시작(I)과 끝(O)을 먼저 정하세요' });
       return;
     }
     const defaultPath = s.filename.replace(
@@ -668,7 +681,7 @@ export default function App() {
   const handleExportGif = useCallback(async () => {
     const s = usePlayerStore.getState();
     if (!s.filename || s.inPoint === null || s.outPoint === null || s.outPoint <= s.inPoint) {
-      setNotice({ kind: 'info', text: 'In/Out 점을 먼저 설정하세요 (I / O)' });
+      setNotice({ kind: 'info', text: '구간 시작(I)과 끝(O)을 먼저 정하세요' });
       return;
     }
     if (s.outPoint - s.inPoint > 30) {
@@ -869,7 +882,7 @@ export default function App() {
           : [...chapters].reverse().find((c) => c.time < position - 2);
       if (target) {
         window.offcut.mpv.command('seek', target.time, 'absolute');
-        showTransient({ kind: 'info', text: `📑 ${target.title || formatTime(target.time)}` });
+        showTransient({ kind: 'info', text: `챕터: ${target.title || formatTime(target.time)}` });
       }
     },
     [showTransient],
@@ -1059,88 +1072,146 @@ export default function App() {
   });
 
   // ---- Render ----
-  const sideHidden = isFullscreen || !panelOpen;
+  // 시작 화면에서는 이어서 볼 목록이 있을 때만 옆 목록을 편다. 메모 · 캡처 · 정보는 영상마다 따로다.
+  const hasPanel = !isFullscreen && (filename !== null || playlist.folder !== null);
+  const panelShown = hasPanel && panelOpen;
+  const prevFile = neighborOf(playlist, filename, -1);
+  const nextFile = neighborOf(playlist, filename, 1);
+  const playing = filename !== null;
+
+  // 영상을 여는 순간부터 창 둘레가 어두워진다. 창 단추 색도 함께 바꾼다.
+  useEffect(() => {
+    void window.offcut.window.setTheme(playing ? 'dark' : 'light');
+  }, [playing]);
 
   return (
     <div
-      className={`h-screen w-screen flex flex-col bg-bg-base text-white relative ${hideUI ? 'cursor-none' : ''}`}
+      className={`relative flex h-screen w-screen flex-col ${
+        playing ? 'stage bg-stage text-onstage' : 'bg-fog text-ink'
+      } ${hideUI ? 'cursor-none' : ''}`}
     >
       <header
-        className={`h-12 flex items-center justify-between px-4 border-b border-white/10 shrink-0 transition-opacity duration-300 ${
-          hideUI ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        } ${isFullscreen ? 'absolute top-0 left-0 right-0 z-30 bg-bg-base/80 backdrop-blur' : 'bg-bg-surface'}`}
+        className={`drag window-controls-gap flex h-[52px] shrink-0 items-center gap-2 pl-4 transition-opacity duration-300 ${
+          hideUI ? 'pointer-events-none opacity-0' : 'opacity-100'
+        } ${isFullscreen ? 'absolute inset-x-0 top-0 z-30 bg-stage' : ''}`}
       >
-        <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-accent" />
-          <span className="text-sm font-semibold tracking-wide">싹싹김치 플레이어</span>
+        {/* 알림이 이 자리에 뜨는 동안에는 이름과 글자가 겹치지 않게 비켜 준다. */}
+        <img
+          src={appIcon}
+          alt=""
+          width={26}
+          height={26}
+          draggable={false}
+          className={noticeShown ? 'invisible' : ''}
+        />
+        <span
+          className={`shrink-0 text-[15px] font-extrabold ${playing ? 'max-[1000px]:hidden' : ''} ${
+            noticeShown ? 'invisible' : ''
+          }`}
+        >
+          싹싹김치 플레이어
+        </span>
+        <div
+          className={`flex min-w-0 flex-1 px-2 text-[15px] min-[1000px]:justify-center min-[1000px]:px-4 ${
+            playing ? 'text-onstage-mute' : ''
+          } ${noticeShown ? 'max-[1000px]:invisible' : ''}`}
+          title={filename ?? ''}
+        >
+          <FileName name={basename(filename)} />
         </div>
-        <div className="text-xs text-white/40 truncate max-w-[40%]" title={filename ?? ''}>
-          {basename(filename)}
-        </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             data-open-file
             onClick={() => performOpen()}
-            className="text-xs px-3 py-1 rounded bg-accent hover:bg-accent-hover text-black font-semibold"
-            title="열기 (Ctrl+O)"
+            className="icon-btn w-auto gap-1.5 px-3 text-[15px] font-bold"
+            title="파일 열기 (Ctrl+O)"
           >
-            열기
+            <Icon name="film" />
+            <span className={playing ? 'max-[860px]:hidden' : ''}>파일 열기</span>
           </button>
           <button
             onClick={openFolder}
-            className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-white/10"
+            className="icon-btn"
             title="폴더 열기 — 폴더 안 영상들을 목록으로"
+            aria-label="폴더 열기"
           >
-            📁 폴더
+            <Icon name="folder" />
           </button>
-          <button
-            onClick={() => setTranscodeOpen(true)}
-            disabled={!filename}
-            className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
-            title="용량 줄이기"
-          >
-            용량 ↓
-          </button>
-          <RecentFilesMenu onOpen={performOpen} />
+          {/* 시크릿 모드에서는 useRecentFiles 가 빈 목록을 준다. */}
+          {recentFiles.length > 0 && (
+            <button onClick={() => setRecentOpen(true)} className="icon-btn" title="최근 파일" aria-label="최근 파일">
+              <Icon name="recent" />
+            </button>
+          )}
+          {playing && (
+            <button
+              onClick={() => setTranscodeOpen(true)}
+              className="icon-btn"
+              title="용량 줄이기"
+              aria-label="용량 줄이기"
+            >
+              <Icon name="compress" />
+            </button>
+          )}
           <button
             onClick={handleTogglePin}
-            className={`text-xs px-2 py-1 rounded transition ${
-              pinned ? 'bg-accent/20 text-accent' : 'bg-white/5 hover:bg-white/10 text-white/50'
-            }`}
-            title={pinned ? '항상 위 ON (Ctrl+T)' : '항상 위 OFF (Ctrl+T)'}
+            className="icon-btn"
+            aria-pressed={pinned}
+            aria-label="항상 위"
+            title={pinned ? '항상 위 켜짐 (Ctrl+T)' : '항상 위 꺼짐 (Ctrl+T)'}
           >
-            📌
+            <Icon name="pin" />
           </button>
           <button
             onClick={toggleSecret}
-            className={`text-xs px-2 py-1 rounded transition ${
-              secret
-                ? 'bg-accent/20 text-accent'
-                : 'bg-white/5 hover:bg-white/10 text-white/50'
-            }`}
+            className="icon-btn"
+            aria-pressed={secret}
+            aria-label="시크릿 모드"
             title={
               secret
-                ? '시크릿 모드 ON — 최근 기록을 남기지 않습니다 (클릭하여 끄기)'
-                : '시크릿 모드 OFF — 클릭하면 이후 연 영상을 기록하지 않습니다'
+                ? '시크릿 모드 켜짐 — 최근 기록을 남기지 않습니다 (클릭하여 끄기)'
+                : '시크릿 모드 꺼짐 — 클릭하면 이후 연 영상을 기록하지 않습니다'
             }
           >
-            {secret ? '🕶 시크릿' : '🕶'}
+            <Icon name="secret" />
+          </button>
+          {!playing && hasPanel && (
+            <button
+              onClick={() => setPanelOpen((o) => !o)}
+              className="icon-btn"
+              title={panelOpen ? '옆 목록 접기' : '옆 목록 펴기'}
+              aria-label="옆 목록"
+              aria-pressed={panelOpen}
+            >
+              <Icon name="list" />
+            </button>
+          )}
+          <button onClick={() => setSettingsOpen(true)} className="icon-btn" title="설정" aria-label="설정">
+            <Icon name="gear" />
           </button>
         </div>
       </header>
 
-      <div className="flex-1 flex min-h-0">
-        <main className="flex-1 min-w-0 relative bg-black">
-          {!filename ? (
+      {/* 넓은 창은 영상과 조작 막대 옆에 목록이 끝까지 서고, 좁은 창은 조작 막대가 아래를 다 쓴다. */}
+      <div
+        className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] ${
+          panelShown
+            ? 'grid-cols-[minmax(0,1fr)_268px] min-[960px]:grid-cols-[minmax(0,1fr)_320px]'
+            : 'grid-cols-[minmax(0,1fr)]'
+        }`}
+      >
+        <main className={`relative col-start-1 row-start-1 min-w-0 ${playing ? 'bg-black' : 'bg-paper'}`}>
+          {!playing ? (
             <StartScreen
               onOpenDialog={() => performOpen()}
+              onOpenFolder={openFolder}
               onOpenFile={performOpen}
               onOpenUpdates={openUpdatesManually}
             />
           ) : (
             <div
               ref={videoAreaRef}
-              className={`absolute inset-x-0 bottom-0 bg-black ${noticeRow ? 'top-12' : 'top-0'}`}
+              className={`absolute inset-x-0 bottom-0 bg-black ${noticeRow ? 'top-[52px]' : 'top-0'}`}
               style={videoAreaStyle}
               onClick={handleVideoClick}
               onDoubleClick={handleVideoDoubleClick}
@@ -1149,115 +1220,129 @@ export default function App() {
             />
           )}
         </main>
-        {!sideHidden && (
-          <SidePanel
-            onPreviewCapture={setPreviewCapture}
-            onExportXmp={handleExportXmp}
-            onCopied={() => showTransient({ kind: 'success', text: '클립보드에 복사했어요' })}
-            onSaved={showSaved}
-            onOpenFile={openPlaylistFile}
-            onOpenFolder={openFolder}
-            onAddNote={handleAddNote}
-            onExportNotes={handleExportNotes}
-          />
+        {panelShown && (
+          <div
+            className={`col-start-2 row-start-1 min-h-0 px-2.5 min-[1080px]:row-span-2 ${
+              playing ? 'pb-1 min-[1080px]:pb-2.5' : 'pb-2.5'
+            } transition-opacity duration-300 ${hideUI ? 'opacity-[.16] focus-within:opacity-100' : ''}`}
+          >
+            <SidePanel
+              onPreviewCapture={setPreviewCapture}
+              onExportXmp={handleExportXmp}
+              onCopied={() => showTransient({ kind: 'success', text: '클립보드에 복사했어요' })}
+              onSaved={showSaved}
+              onOpenFile={openPlaylistFile}
+              onOpenFolder={openFolder}
+              onAddNote={handleAddNote}
+              onExportNotes={handleExportNotes}
+            />
+          </div>
         )}
+        <div
+          ref={controlbarRef}
+          className={`row-start-2 transition-opacity duration-300 ${playing ? '' : 'hidden'} ${
+            panelShown ? 'col-span-2 col-start-1 min-[1080px]:col-span-1' : 'col-start-1'
+          } ${hideUI ? 'pointer-events-none opacity-0' : 'opacity-100'} ${
+            isFullscreen ? 'absolute inset-x-0 bottom-0 z-30 bg-stage' : ''
+          }`}
+        >
+          <ControlBar
+            onCapture={handleCapture}
+            onCopyFrame={handleCopyFrame}
+            onAddNote={handleAddNote}
+            capturePulse={capturePulse}
+            copyPulse={copyPulse}
+            onTogglePanel={() => setPanelOpen((o) => !o)}
+            panelOpen={panelOpen}
+            isFullscreen={isFullscreen}
+            onPrevFile={prevFile ? () => void openPlaylistFile(prevFile) : null}
+            onNextFile={nextFile ? () => void openPlaylistFile(nextFile) : null}
+            onToggleLoopAB={handleToggleLoopAB}
+            onClearAB={handleClearAB}
+            onExtractClip={handleExtractClip}
+            onExportClip={handleExportClip}
+            onExportGif={handleExportGif}
+          />
+        </div>
       </div>
 
-      <SaveWarning className="shrink-0 border-x-0 rounded-none" />
-
-      <div
-        ref={controlbarRef}
-        className={`transition-opacity duration-300 ${
-          hideUI ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        } ${isFullscreen ? 'absolute bottom-0 left-0 right-0 z-30 bg-bg-base/80 backdrop-blur' : ''}`}
-      >
-        <ControlBar
-          onCapture={handleCapture}
-          onCopyFrame={handleCopyFrame}
-          onAddNote={handleAddNote}
-          capturePulse={capturePulse}
-          copyPulse={copyPulse}
-          onTogglePanel={() => setPanelOpen((o) => !o)}
-          panelOpen={panelOpen}
-          onToggleLoopAB={handleToggleLoopAB}
-          onClearAB={handleClearAB}
-          onExtractClip={handleExtractClip}
-          onExportClip={handleExportClip}
-          onExportGif={handleExportGif}
-        />
-      </div>
+      <SaveWarning className="shrink-0" />
 
       {!isFullscreen && (
-        <div className="shrink-0 border-t border-white/10 bg-bg-surface px-2 py-1">
-          <div className="mx-auto max-w-[840px]">
-            <PromoBanner banner={HORIZONTAL_BANNER} rounded="rounded-sm" />
-          </div>
+        <div className={`flex shrink-0 justify-center px-3 py-1.5 ${playing ? 'bg-stage-2' : 'bg-fog'}`}>
+          {/* 배너는 원래 비율을 지키면서, 창이 낮으면 함께 작아진다. */}
+          <PromoBanner banner={HORIZONTAL_BANNER} badge="outside" className="w-[min(100%,504px,64vh)] min-w-[300px]" />
         </div>
       )}
 
       {dragOver && (
-        <div className="absolute inset-0 bg-black/70 border-4 border-dashed border-accent flex items-center justify-center text-2xl font-semibold pointer-events-none z-40">
-          영상 파일을 드롭하세요
+        <div className="pointer-events-none absolute inset-0 z-40 bg-paper p-4 text-ink">
+          <div className="flex h-full flex-col items-center justify-center gap-3 rounded-[28px] border-[3px] border-dashed border-accent bg-fog">
+            <Icon name="film" size={44} />
+            <p className="text-[28px] font-extrabold tracking-tighter">여기에 놓으면 바로 재생해요</p>
+          </div>
         </div>
       )}
 
-      {/* 알림은 상단 바 자리에 둔다. 영상 영역 위에 두면 mpv 자식 창에 가려 보이지 않는다.
+      {/* 알림은 제목 줄 자리에 둔다. 영상 영역 위에 두면 mpv 자식 창에 가려 보이지 않는다.
           (전체 화면에서는 noticeRow 가 같은 높이를 비워 준다.) */}
-      <div className="absolute top-1.5 left-2 z-50 flex items-center gap-2 max-w-[calc(100%-1rem)]">
-      {notice && (
-        <div
-          role="status"
-          className={`flex items-center min-w-0 px-3 py-1.5 rounded text-sm shadow-lg ${
-            notice.kind === 'success'
-              ? 'bg-emerald-900 border border-emerald-500/50 text-white'
-              : 'bg-bg-elevated border border-white/15 text-white'
-          }`}
-        >
-          <span className="truncate" title={notice.text}>
-            {notice.text}
-          </span>
-          {notice.action && (
-            <button
-              onClick={notice.action.onClick}
-              className="shrink-0 ml-3 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-xs"
-            >
-              {notice.action.label}
-            </button>
-          )}
-          <button
-            onClick={() => setNotice(null)}
-            aria-label="알림 닫기"
-            className="shrink-0 ml-3 text-white/60 hover:text-white"
+      <div className="no-drag absolute left-2 top-1.5 z-40 flex max-w-[calc(100%-160px)] items-center gap-2">
+        {notice && (
+          <div
+            role="status"
+            className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-[#34343a] pl-4 pr-1 text-sm font-semibold text-white"
           >
-            ✕
-          </button>
-        </div>
-      )}
+            {notice.kind === 'success' && <Icon name="check" size={17} />}
+            <span className="truncate" title={notice.text}>
+              {notice.text}
+            </span>
+            {notice.action && (
+              <button
+                onClick={notice.action.onClick}
+                className="h-8 shrink-0 rounded-full bg-white px-3 text-[13px] font-bold text-ink hover:bg-fog-2"
+              >
+                {notice.action.label}
+              </button>
+            )}
+            <button onClick={() => setNotice(null)} aria-label="알림 닫기" className="icon-btn h-8 w-8">
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        )}
 
-      {(busy || slowLoading) && (
-        <div className="min-w-0 px-3 py-2 rounded bg-bg-elevated border border-white/10 text-xs shadow-lg flex items-center gap-2">
-          <div className="shrink-0 animate-spin w-3 h-3 border-2 border-white/20 border-t-accent rounded-full" />
-          <span className="truncate text-white/80" role="status">
-            {busy ?? '영상 여는 중…'}
-          </span>
-        </div>
-      )}
+        {(busy || slowLoading) && (
+          <div className="flex h-10 min-w-0 items-center gap-2.5 rounded-full bg-[#34343a] px-4 text-sm font-semibold text-white">
+            <Spinner />
+            <span className="truncate" role="status">
+              {busy ?? '영상 여는 중…'}
+            </span>
+          </div>
+        )}
       </div>
 
       <TranscodeModal open={transcodeOpen} onClose={() => setTranscodeOpen(false)} />
-      <HelpModal
-        open={helpOpen}
-        onClose={() => setHelpOpen(false)}
-        onOpenUpdates={() => {
-          setHelpOpen(false);
-          openUpdatesManually();
-        }}
-      />
-      <UpdateModal
-        open={updateOpen}
-        onClose={() => setUpdateOpen(false)}
-        initialCheck={updateInitialCheck}
-      />
+      {recentOpen && <RecentFilesModal onOpen={performOpen} onClose={closeRecent} />}
+      {settingsOpen && (
+        <SettingsModal
+          pinned={pinned}
+          onTogglePin={() => void handleTogglePin()}
+          onOpenHelp={() => {
+            setSettingsOpen(false);
+            setHelpOpen(true);
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {helpOpen && (
+        <HelpModal
+          onClose={() => setHelpOpen(false)}
+          onOpenUpdates={() => {
+            setHelpOpen(false);
+            openUpdatesManually();
+          }}
+        />
+      )}
+      {updateOpen && <UpdateModal onClose={() => setUpdateOpen(false)} initialCheck={updateInitialCheck} />}
       <CapturePreviewModal
         capture={previewCapture}
         onClose={() => setPreviewCapture(null)}

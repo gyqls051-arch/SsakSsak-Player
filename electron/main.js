@@ -1,9 +1,14 @@
-const { app, BrowserWindow, protocol } = require('electron');
+const { app, BrowserWindow, Menu, protocol } = require('electron');
 const state = require('./state.js');
 const { createMainWindow, warmupMpv, openFileInRenderer } = require('./windows.js');
 const { registerIpc, registerProtocols } = require('./ipc.js');
 const { cleanupApp } = require('./cleanup.js');
 const { extractFileArg, trackOperation } = require('./utils.js');
+
+// 작업 표시줄 · 알림 · 바로 가기가 한 묶음이 되게 package.json 의 build.appId 와 같게 둔다.
+// app.setName 은 부르지 않는다. 설정 폴더 이름이 바뀌어 기존 설정 · 메모 · 이어보기가 끊긴다.
+app.setAppUserModelId('com.ssaksaak.player');
+Menu.setApplicationMenu(null);
 
 // Single instance: a second launch (e.g. double-clicking another video in
 // Explorer) forwards its argv to the running instance and exits.

@@ -61,7 +61,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => {
     set({ ...next, missing });
     // 시크릿 모드에서는 저장된 목록을 바꾸지도 지우지도 않는다.
     if (useSettingsStore.getState().secret) return;
-    saveJson(KEY, '폴더 목록', toStored(next), () => toStored(get()));
+    saveJson(KEY, '재생목록', toStored(next), () => toStored(get()));
   };
   return {
     ...load(),

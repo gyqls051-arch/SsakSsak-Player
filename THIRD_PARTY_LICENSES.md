@@ -131,6 +131,16 @@ LGPL 빌드에는 libx264(GPL)가 없으므로, 트랜스코드·클립보내기
 
 ---
 
+## 10. Pretendard (화면 글꼴)
+
+- **라이선스**: SIL Open Font License 1.1
+- **저작권**: Copyright (c) 2021, Kil Hyung-jin
+- **출처**: https://github.com/orioncactus/pretendard
+- **버전**: 1.3.9 (Variable, 원본 그대로 앱에 포함)
+- 라이선스 전문은 설치 폴더의 `resources/brand/Pretendard-OFL.txt` 에 함께 담습니다.
+
+---
+
 ## Chromium 라이선스 통지
 
 Electron에 번들된 Chromium은 다음 라이선스를 따릅니다:

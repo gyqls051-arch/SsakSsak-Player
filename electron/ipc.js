@@ -326,6 +326,7 @@ async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label) {
   }
 }
 const {
+  applyChrome,
   ensureMpv,
   getVideoWindow,
   syncVideoBounds,
@@ -588,22 +589,22 @@ function registerIpc() {
     }
 
     const template = [
-      { label: c.paused ? '▶  재생' : '❚❚  일시정지', click: () => send('togglePause') },
-      { label: '◀  이전 프레임', click: () => send('frameBackStep') },
-      { label: '다음 프레임  ▶', click: () => send('frameStep') },
+      { label: c.paused ? '재생 (Space)' : '일시정지 (Space)', click: () => send('togglePause') },
+      { label: '이전 프레임 (←)', click: () => send('frameBackStep') },
+      { label: '다음 프레임 (→)', click: () => send('frameStep') },
       { type: 'separator' },
       ...trackItems,
       { type: 'separator' },
       { label: '현재 프레임 캡처 (S)', click: () => send('capture') },
       { label: '현재 프레임 클립보드 복사', click: () => send('copyFrame') },
       { label: '현재 위치에 메모 (N)', click: () => send('addNote') },
-      { label: 'In 지점 설정 (I)', click: () => send('setIn') },
-      { label: 'Out 지점 설정 (O)', click: () => send('setOut') },
+      { label: '구간 시작점 (I)', click: () => send('setIn') },
+      { label: '구간 끝점 (O)', click: () => send('setOut') },
       { label: '구간 무손실 잘라내기', enabled: !!c.canExtract, click: () => send('extractClip') },
       { label: '구간 내보내기 (재인코딩·정확)', enabled: !!c.canExtract, click: () => send('exportClip') },
       { label: '구간 GIF/WebP로 내보내기', enabled: !!c.canExtract, click: () => send('exportGif') },
       { type: 'separator' },
-      { label: '전체화면 (Enter)', click: () => send('fullscreen') },
+      { label: '전체 화면 (Enter)', click: () => send('fullscreen') },
       { label: '파일 열기… (Ctrl+O)', click: () => send('open') },
     ];
     Menu.buildFromTemplate(template).popup({ window: state.mainWindow });
@@ -617,7 +618,9 @@ function registerIpc() {
   });
   secureHandle('window:isFullscreen', () => !!state.mainWindow?.isFullScreen());
 
-  // 항상 위 (📌). mpv 비디오 창·프리뷰 창은 mainWindow 소유(owned)라 따라온다.
+  secureHandle('window:setTheme', (_evt, theme) => applyChrome(theme));
+
+  // 항상 위. mpv 비디오 창·프리뷰 창은 mainWindow 소유(owned)라 따라온다.
   secureHandle('window:setAlwaysOnTop', (_evt, flag) => {
     if (!state.mainWindow || state.mainWindow.isDestroyed()) return false;
     state.mainWindow.setAlwaysOnTop(!!flag);

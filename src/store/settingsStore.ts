@@ -11,7 +11,13 @@ export type CaptureFormat = 'png' | 'jpg';
 
 /** 재생 종료 시 동작: 정지 / 다음 파일 / 전체 반복 / 한 파일 반복 */
 export type PlayMode = 'none' | 'next' | 'loop-all' | 'loop-one';
-const PLAY_MODES: PlayMode[] = ['none', 'next', 'loop-all', 'loop-one'];
+export const PLAY_MODES: PlayMode[] = ['none', 'next', 'loop-all', 'loop-one'];
+export const PLAYMODE_LABEL: Record<PlayMode, string> = {
+  none: '재생 후 정지',
+  next: '다음 파일 자동 재생',
+  'loop-all': '전체 반복',
+  'loop-one': '한 파일 반복',
+};
 
 function loadSecret(): boolean {
   try {
@@ -76,6 +82,7 @@ interface SettingsState {
   setCaptureFormat: (f: CaptureFormat) => void;
   /** 재생 종료 시 동작 (4단 순환 토글). */
   playMode: PlayMode;
+  setPlayMode: (m: PlayMode) => void;
   cyclePlayMode: () => void;
   /** 다음에 여는 영상에도 적용할 재생 설정. */
   volume: number;
@@ -101,6 +108,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       return { captureFormat: f };
     }),
   playMode: loadPlayMode(),
+  setPlayMode: (m) =>
+    set(() => {
+      persist(PLAYMODE_KEY, m);
+      return { playMode: m };
+    }),
   cyclePlayMode: () =>
     set((s) => {
       const next = PLAY_MODES[(PLAY_MODES.indexOf(s.playMode) + 1) % PLAY_MODES.length];

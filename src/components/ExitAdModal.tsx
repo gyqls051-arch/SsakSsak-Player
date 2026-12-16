@@ -33,7 +33,7 @@ export default function ExitAdModal({ promptId, working, switched, onClose }: Pr
   }, [switched]);
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[60] p-4">
+    <div className="dialog-backdrop z-[60]">
       <div
         ref={ref}
         role="dialog"
@@ -41,32 +41,31 @@ export default function ExitAdModal({ promptId, working, switched, onClose }: Pr
         aria-labelledby="exit-title"
         aria-describedby={working ? 'exit-working' : undefined}
         tabIndex={-1}
-        className="w-[420px] max-w-[92vw] max-h-[92vh] flex flex-col bg-bg-surface border border-white/10 rounded-xl shadow-2xl overflow-hidden"
+        className="dialog max-w-[440px]"
       >
-        <div className="p-4 space-y-3 min-h-0 overflow-y-auto">
-          <h2 id="exit-title" className="text-sm font-semibold">
+        <div className="dialog-head">
+          <h2 id="exit-title" className="dialog-title">
             {working ? '작업을 중단하고 종료할까요?' : '싹싹김치 플레이어를 종료할까요?'}
           </h2>
+        </div>
+        <div className="dialog-body space-y-3">
           {working && (
-            <p id="exit-working" className="text-xs leading-relaxed text-white/80">
+            <p id="exit-working">
               영상을 내보내는 중이에요. 지금 종료하면 작업이 중단되고 만들던 파일은 저장되지 않아요.
             </p>
           )}
-          <SaveWarning className="rounded" />
-          <PromoBanner banner={EXIT_BANNER} rounded="rounded-lg" />
+          <SaveWarning className="rounded-2xl" />
+          {/* 낮은 창에서는 그림을 줄여 아래 단추와 제목이 함께 보이게 한다. */}
+          <PromoBanner banner={EXIT_BANNER} className="mx-auto w-[min(100%,calc((100vh-230px)*1.2))]" />
         </div>
-        <div className="flex border-t border-white/5 shrink-0">
-          <button
-            data-autofocus
-            onClick={cancelQuit}
-            className="flex-1 py-3 text-sm text-white/80 hover:bg-white/5 -outline-offset-2"
-          >
+        <div className="dialog-foot">
+          <button data-autofocus onClick={cancelQuit} className="btn h-11 flex-1">
             {working ? '계속 작업' : '계속 사용'}
           </button>
           <button
             onClick={() => window.offcut.app.confirmQuit(promptId)}
             disabled={guarded}
-            className="flex-1 py-3 text-sm font-semibold text-white bg-white/5 hover:bg-white/10 -outline-offset-2 disabled:opacity-40"
+            className={`btn h-11 flex-1 ${working ? 'btn-danger' : 'btn-primary'}`}
           >
             {working ? '중단하고 종료' : '종료'}
           </button>

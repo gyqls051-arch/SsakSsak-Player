@@ -3,7 +3,8 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "version": "0.3.1",
-  "description": "싹싹김치 플레이어 — lightweight video player for editors",
+  "description": "싹싹김치 플레이어",
+  "author": "싹싹김치",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently -k -n vite,electron -c green,blue \"vite\" \"wait-on http://localhost:3011 && node electron-launcher.js\"",
@@ -48,6 +49,7 @@
   "build": {
     "appId": "com.ssaksaak.player",
     "productName": "싹싹김치 플레이어",
+    "copyright": "Copyright (c) 2026 싹싹김치",
     "directories": {
       "output": "release"
     },
@@ -82,7 +84,8 @@
         "filter": [
           "app.ico",
           "app.png",
-          "LUCIDE-LICENSE.txt"
+          "LUCIDE-LICENSE.txt",
+          "Pretendard-OFL.txt"
         ]
       }
     ],
@@ -131,7 +134,16 @@
       "installerIcon": "resources/brand/app.ico",
       "uninstallerIcon": "resources/brand/app.ico",
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerHeaderIcon": "resources/brand/app.ico",
+      "installerHeader": "resources/installer/header.bmp",
+      "installerSidebar": "resources/installer/sidebar.bmp",
+      "uninstallerSidebar": "resources/installer/sidebar.bmp",
+      "installerLanguages": [
+        "ko_KR"
+      ],
+      "language": "1042",
+      "shortcutName": "싹싹김치 플레이어"
     },
     "publish": {
       "provider": "github",

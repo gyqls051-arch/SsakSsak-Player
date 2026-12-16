@@ -10,6 +10,10 @@ module.exports = {
    *  Lives above the mpv video window so the preview isn't clipped behind it.
    *  @type {import('electron').BrowserWindow | null} */
   previewWindow: null,
+  /** 창 단추 색: 시작 화면은 light, 재생 화면은 dark. */
+  chromeTheme: 'light',
+  /** 사용자가 고른 화면 배율 단계. 좁은 창에서는 이보다 작게 적용될 수 있다. */
+  zoomLevel: null,
   /** @type {import('./mpv-controller.js').MpvController | null} */
   mpv: null,
   /** @type {string | null} */

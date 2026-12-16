@@ -7,6 +7,8 @@ interface ConfirmRequest {
   /** 구체적인 동사로 쓴다. 예: "메모 삭제하기" */
   confirmLabel: string;
   cancelLabel?: string;
+  /** 지우거나 멈추는 일이 아니면 true. 확인 단추를 붉게 칠하지 않는다. */
+  harmless?: boolean;
   resolve: (ok: boolean) => void;
 }
 

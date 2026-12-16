@@ -5,17 +5,15 @@ import { askConfirm, showFailure } from '../store/dialogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { formatTime, captureUrl } from '../utils/format';
 import { matchesMedia } from '../utils/mediaIdentity';
+import { openCaptureFolder } from '../utils/captureFolder';
+import Choices from './Choices';
+import Icon from './Icon';
 
 interface Props {
   onPreview: (c: Capture) => void;
   onExportXmp: () => void;
   onCopied: () => void;
   onSaved: (saved: SavedFile) => void;
-}
-
-async function openCaptureFolder() {
-  const dir = await window.offcut.capture.getDir();
-  if (dir) await window.offcut.shell.openPath(dir);
 }
 
 // Render the given captures into a single grid image and save it to disk.
@@ -45,6 +43,7 @@ async function exportContactSheet(caps: Capture[]): Promise<SavedFile | null> {
       title: `캡처 ${caps.length}개 중 ${missing}개를 읽지 못했어요`,
       body: '이미지 파일이 이동되거나 지워졌을 수 있어요. 읽은 캡처만으로 시트를 만들까요?',
       confirmLabel: `${loaded.length}개로 만들기`,
+      harmless: true,
     });
     if (!ok) return null;
   }
@@ -125,15 +124,18 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
     }
   };
 
+  const openFolder = () => openCaptureFolder().catch((e) => showFailure('캡처 폴더를 열지 못했어요', e));
+
   if (captures.length === 0) {
     return (
-      <div className="p-4 text-xs text-white/60 text-center space-y-3 flex flex-col items-center">
-        <p>이 영상의 캡처가 없습니다</p>
-        <p className="text-[10px]">단축키 S 또는 컨트롤바의 📷 버튼</p>
-        <button
-          onClick={openCaptureFolder}
-          className="mt-2 px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 text-white/70"
-        >
+      <div className="flex flex-col items-center gap-4 px-5 py-10 text-center text-sm text-mute">
+        <p>
+          이 영상에서 캡처한 장면이 없어요.
+          <br />
+          <b className="text-ink">S</b> 를 누르면 지금 장면을 저장해요.
+        </p>
+        <button onClick={() => void openFolder()} className="btn">
+          <Icon name="folder" size={18} />
           캡처 폴더 열기
         </button>
       </div>
@@ -141,17 +143,16 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-2 content-start auto-rows-min">
+    <div className="flex h-full flex-col [@media(max-height:600px)]:overflow-y-auto">
+      <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 content-start gap-2 overflow-y-auto px-3 pb-3 pt-1 [@media(max-height:600px)]:flex-none [@media(max-height:600px)]:overflow-visible">
         {captures.map((c) => (
           <div
             key={c.id}
-            className="group relative bg-bg-elevated rounded overflow-hidden border border-white/5 hover:border-accent/50 transition aspect-video"
+            className="group relative aspect-video overflow-hidden rounded-xl bg-fog"
           >
             {missing.has(c.id) ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/50 px-2 text-center text-[11px] text-white/60">
+              <div className="absolute inset-0 flex items-center px-2 pt-3 text-center text-[13px] leading-tight text-warn">
                 <span>캡처 파일을 찾을 수 없어요</span>
-                <span className="text-[10px] text-white/35">목록에서 제거할 수 있습니다</span>
               </div>
             ) : (
               <img
@@ -174,7 +175,7 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
                   });
                 }}
                 onError={() => markMissing(c.id)}
-                className="absolute inset-0 w-full h-full object-contain cursor-pointer bg-black/40 -outline-offset-2"
+                className="focus-inset absolute inset-0 h-full w-full cursor-pointer rounded-xl bg-stage object-contain"
                 onClick={() => window.offcut.mpv.command('seek', c.time, 'absolute')}
                 onDoubleClick={() => onPreview(c)}
                 title={`클릭: ${formatTime(c.time)} 점프\n더블클릭: 크게 보기\n드래그: 다른 앱으로 내보내기`}
@@ -188,22 +189,22 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
                       e.stopPropagation();
                       onPreview(c);
                     }}
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-ink/85 text-white opacity-0 hover:bg-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
                     aria-label={`${formatTime(c.time)} 캡처 크게 보기`}
                     title="크게 보기"
                   >
-                    🔍
+                    <Icon name="zoom" size={15} />
                   </button>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       void handleCopy(c.path);
                     }}
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white text-[10px]"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-ink/85 text-white opacity-0 hover:bg-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
                     aria-label={`${formatTime(c.time)} 캡처 클립보드 복사`}
                     title="클립보드 복사"
                   >
-                    📋
+                    <Icon name="copy" size={15} />
                   </button>
                 </>
               )}
@@ -215,74 +216,70 @@ export default function CapturesTab({ onPreview, onExportXmp, onCopied, onSaved 
                 className={`${
                   missing.has(c.id)
                     ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                } w-6 h-6 bg-black/80 rounded text-white/70 hover:text-white`}
+                    : 'opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100'
+                } flex h-8 w-8 items-center justify-center rounded-full bg-ink/85 text-white hover:bg-ink`}
                 aria-label={`${formatTime(c.time)} 캡처 목록에서 제거`}
                 title="목록에서 제거"
               >
-                ✕
+                <Icon name="close" size={14} />
               </button>
             </div>
-            <div className="absolute bottom-1 left-1 text-[10px]">
-              <span className="px-1 py-0.5 bg-black/80 rounded font-mono text-white/90">
-                {formatTime(c.time)}
-              </span>
-            </div>
+            <span className="pointer-events-none absolute bottom-1 left-1 rounded-md bg-ink/85 px-1.5 text-[13px] font-semibold tabular-nums tracking-normal text-white">
+              {formatTime(c.time)}
+            </span>
           </div>
         ))}
       </div>
-      <div className="border-t border-white/5 px-3 py-2 space-y-1.5 text-xs">
+      <div className="shrink-0 space-y-2 border-t border-rule px-3 py-3 text-sm">
+        <div className="flex items-center justify-between">
+          <span className="font-bold">캡처 {captures.length}개</span>
+          <span className="flex">
+            <button onClick={() => void openFolder()} className="btn btn-text h-8 text-sm">
+              폴더 열기
+            </button>
+            <button
+              onClick={async () => {
+                if (!media) return;
+                const ok = await askConfirm({
+                  title: `이 영상의 캡처 ${captures.length}개를 목록에서 지울까요?`,
+                  body: '목록만 비워지고 저장된 이미지 파일은 캡처 폴더에 남아요.',
+                  confirmLabel: '목록 지우기',
+                });
+                if (ok) clearVideo(media);
+              }}
+              className="btn btn-text -mr-1 h-8 text-sm"
+            >
+              전체 지우기
+            </button>
+          </span>
+        </div>
         <button
           onClick={onExportXmp}
-          className="w-full px-2 py-1.5 rounded bg-accent/15 hover:bg-accent/25 text-accent font-semibold"
+          className="btn h-9 w-full px-2 text-sm"
           title="원본 영상과 같은 폴더에 .xmp 마커 파일을 만듭니다 (저장 전에 확인창이 뜹니다)"
         >
-          📋 Premiere 마커로 내보내기 (XMP)
+          Premiere 마커로 내보내기 (XMP)
         </button>
         <button
           onClick={handleContactSheet}
           disabled={sheetBusy}
-          className="w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-white/70 disabled:opacity-40"
+          className="btn h-9 w-full px-2 text-sm"
           title="모든 캡처를 한 장의 격자 이미지로 저장"
         >
-          {sheetBusy ? '시트 생성 중…' : '🗂 컨택트 시트 내보내기'}
+          <Icon name="grid" size={16} />
+          {sheetBusy ? '시트 만드는 중…' : '컨택트 시트 내보내기'}
         </button>
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1">
-            <span className="text-white/30">저장 형식</span>
-            <button
-              onClick={() => setFormat('png')}
-              className={`px-1.5 py-0.5 rounded ${format === 'png' ? 'bg-accent/20 text-accent' : 'text-white/40 hover:text-white'}`}
-            >
-              PNG
-            </button>
-            <button
-              onClick={() => setFormat('jpg')}
-              className={`px-1.5 py-0.5 rounded ${format === 'jpg' ? 'bg-accent/20 text-accent' : 'text-white/40 hover:text-white'}`}
-            >
-              JPG
-            </button>
-          </div>
-          <span className="text-white/40">{captures.length} 개</span>
-        </div>
-        <div className="flex items-center justify-end gap-3">
-          <button onClick={openCaptureFolder} className="text-white/40 hover:text-white">
-            폴더 열기
-          </button>
-          <button
-            onClick={async () => {
-              if (!media) return;
-              const ok = await askConfirm({
-                title: `이 영상의 캡처 ${captures.length}개를 목록에서 지울까요?`,
-                body: '목록만 비워지고 저장된 이미지 파일은 캡처 폴더에 남아요.',
-                confirmLabel: '목록 지우기',
-              });
-              if (ok) clearVideo(media);
-            }}
-            className="text-white/40 hover:text-white"
-          >
-            전체 지우기
-          </button>
+          <span className="text-mute">저장 형식</span>
+          <Choices
+            label="캡처 저장 형식"
+            value={format}
+            options={[
+              { value: 'png', label: 'PNG' },
+              { value: 'jpg', label: 'JPG' },
+            ]}
+            onChange={setFormat}
+          />
         </div>
       </div>
     </div>
