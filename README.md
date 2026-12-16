@@ -77,7 +77,7 @@ npm run electron:build # 바이너리 검증 + 인스톨러(NSIS) 빌드 → rel
 이미 공개한 태그(`v0.3.0` 등)는 옮기거나 다시 쓰지 않고, 항상 다음 버전 번호를 씁니다.
 `version.json` 을 언제 올리는지는 [공개 순서](docs/릴리스-순서.md)를 따릅니다 (설치 파일 게시가 먼저, 알림이 나중).
 
-> ⚠️ **게시 전 필수**: 번들된 mpv · FFmpeg 의 완전한 대응 소스가 아직 확보되지 않았습니다.
+> ⚠️ **게시 전 필수**: 번들된 mpv · FFmpeg 의 대응 소스를 모아 두었지만 아직 공개하지 않았습니다.
 > [오너 결정 항목](THIRD_PARTY_LICENSES.md#오너-결정-항목--대응-소스-미완료)이 끝나기 전에는 초안을 게시하지 마세요.
 
 - `SsakSsak-Player-Setup.exe` — 공식 홈페이지 다운로드 링크가 쓰는 고정 이름
@@ -95,7 +95,7 @@ npm run electron:build # 바이너리 검증 + 인스톨러(NSIS) 빌드 → rel
 
 mpv·ffmpeg는 앱에 링크되지 않고 **별도 실행 파일을 별도 프로세스로 호출**합니다. 번들된 두 구성 요소에는 각자의
 GPL/LGPL 조건이 적용되며, 배포자는 라이선스 전문과 함께 **완전한 대응 소스**를 다운로드와 같은 곳에서 제공해야 합니다.
-정확한 버전 · 확인된 소스 · 아직 확보하지 못한 부분은 **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** 에 있습니다.
+정확한 버전 · 확인된 소스 · 남은 일은 **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** 에 있습니다.
 
 앱 자체는 무료로 배포되며, 앱의 유료 판매 · 재배포는 [LICENSE](LICENSE) 제3조에 따라 허용되지 않습니다.
 이 제한은 **앱 코드에만** 적용되고, 함께 담긴 mpv(GPLv3+) · FFmpeg(LGPLv3)에는 적용되지 않습니다 (LICENSE 제4조).
