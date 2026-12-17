@@ -110,7 +110,7 @@ test('패키징: 잠금 파일에 있는 바이너리와 라이선스만 설치�
   const expected = [...lock.archives.flatMap((a) => Object.keys(a.files)), ...Object.keys(lock.licenses)];
   assert.deepEqual([...bin.filter].sort(), expected.sort());
   const hooks = require('../scripts/build-hooks.js');
-  for (const name of ['afterPack', 'afterAllArtifactBuild']) {
+  for (const name of ['afterPack', 'afterSign', 'afterAllArtifactBuild']) {
     assert.equal(build[name], 'scripts/build-hooks.js');
     assert.equal(typeof hooks[name], 'function');
   }
@@ -223,4 +223,15 @@ test('워크플로가 올리는 파일 이름이 자산 스크립트 · package.
   for (const name of ['SsakSsak-Player-Setup.exe', 'SsakSsak-Player-Setup-$version.exe', 'SsakSsak-Player-Setup.exe.blockmap', 'latest.yml', 'LICENSE', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt']) {
     assert.ok(workflow.includes(`release/${name}`), name);
   }
+});
+
+test('패키징: 실행 파일의 설명 · 제품 이름만 화면 이름으로 바꾸고 파일 이름은 그대로 둔다', () => {
+  const { displayNameArgs } = require('../scripts/build-hooks.js');
+  const { build } = JSON.parse(read('package.json'));
+  const args = displayNameArgs({ appOutDir: 'out', packager: { appInfo: { productFilename: build.productName }, config: build } });
+  assert.deepEqual(args, [
+    path.join('out', '싹싹김치 플레이어.exe'),
+    '--set-version-string', 'FileDescription', '싹싹플레이어',
+    '--set-version-string', 'ProductName', '싹싹플레이어',
+  ]);
 });
