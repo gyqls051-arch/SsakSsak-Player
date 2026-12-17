@@ -12,7 +12,8 @@ const { promisify } = require('node:util');
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 test('바이너리 설치: 목록에 있는 이름만 바꾸고 다른 파일은 건드리지 않는다', { skip: process.platform !== 'win32' }, async (t) => {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ssakssak-setup-'));
+  // CI 의 임시 폴더는 줄임 이름(RUNNER~1)이라, 스크립트가 쓰는 긴 이름으로 맞춘다.
+  const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ssakssak-setup-')));
   const bin = path.join(work, 'resources', 'bin');
   const inBin = (name) => path.join(bin, name);
   fs.mkdirSync(bin, { recursive: true });

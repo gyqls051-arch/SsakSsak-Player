@@ -106,7 +106,7 @@ test('canonicalOutputPath: 비절대/디렉터리 파일명 거부', () => {
   const dir = tmpdir();
   assert.equal(
     utils.canonicalOutputPath(path.join(dir, 'out.mp4')),
-    path.join(fs.realpathSync(dir), 'out.mp4'),
+    path.join(fs.realpathSync.native(dir), 'out.mp4'),
   );
   assert.throws(() => utils.canonicalOutputPath('relative/out.mp4'), /절대/);
   assert.throws(() => utils.canonicalOutputPath('/'), /파일명/);
