@@ -1,0 +1,85 @@
+// 단추에 포커스가 남아 글자 단축키가 안 듣던 문제의 회귀 시험 (useKeyBindings.ts).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { loadTs } = require('./ts-require.js');
+
+// 시험에 필요한 만큼의 선택자(태그, a[href], [role="x"], [contenteditable])만 흉내 낸다.
+class FakeElement {
+  constructor(tag, { role, parent } = {}) {
+    Object.assign(this, { tag, role, parent, blurred: 0 });
+  }
+  matches(selector) {
+    return selector.split(',').map((part) => part.trim()).some((part) => {
+      const role = /^\[role="(\w+)"\]$/.exec(part);
+      if (role) return this.role === role[1];
+      return part.replace('a[href]', 'a') === this.tag;
+    });
+  }
+  closest(selector) {
+    for (let node = this; node; node = node.parent) if (node.matches(selector)) return node;
+    return null;
+  }
+  blur() { this.blurred += 1; }
+}
+
+function boot() {
+  const listeners = {};
+  const calls = [];
+  global.Element = FakeElement;
+  global.window = {
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    removeEventListener: () => {},
+    offcut: { mpv: { command: (name) => calls.push(name) }, window: { toggleFullscreen: () => calls.push('fullscreen') } },
+  };
+  const { useKeyBindings } = loadTs(path.join(__dirname, '..', 'src', 'hooks', 'useKeyBindings.ts'), {
+    react: { useRef: (value) => ({ current: value }), useEffect: (fn) => fn() },
+    '../store/playerStore': { usePlayerStore: { getState: () => ({ filename: 'a.mp4', speed: 1, volume: 50, duration: 100 }) } },
+    '../utils/playbackCommands': { setSpeed: () => {}, setVolume: () => calls.push('volume'), toggleMute: () => calls.push('mute') },
+  });
+  const noop = (name) => () => calls.push(name);
+  useKeyBindings({ onAddNote: noop('note'), onCapture: noop('capture'), onSetInPoint: noop('in'), onSetOutPoint: noop('out') });
+  const press = (target, key, code) => {
+    calls.length = 0;
+    listeners.keydown({ target, key, code, preventDefault: () => {} });
+    return calls.join();
+  };
+  return { press, click: (target, detail) => listeners.click({ target, detail }) };
+}
+
+const LETTERS = [['m', 'KeyM', 'mute'], ['f', 'KeyF', 'fullscreen'], ['s', 'KeyS', 'capture'], ['n', 'KeyN', 'note'], ['i', 'KeyI', 'in'], ['o', 'KeyO', 'out']];
+
+test('단축키: 단추 · 탭에 포커스가 있어도 글자 키는 듣고, Space · Enter · 방향키는 단추에 남긴다', () => {
+  const { press } = boot();
+  for (const target of [new FakeElement('button'), new FakeElement('button', { role: 'tab' }), new FakeElement('span', { parent: new FakeElement('button') })]) {
+    for (const [key, code, action] of LETTERS) assert.equal(press(target, key, code), action);
+    for (const [key, code] of [[' ', 'Space'], ['Enter', 'Enter'], ['ArrowUp', 'ArrowUp']]) assert.equal(press(target, key, code), '');
+  }
+  assert.equal(press(new FakeElement('div'), ' ', 'Space'), 'togglePause');
+});
+
+test('단축키: 글 입력칸 · 선택 상자 · 확인 창 · 메뉴에서는 막는다', () => {
+  const { press } = boot();
+  const dialog = new FakeElement('div', { role: 'alertdialog' });
+  const blocked = [
+    new FakeElement('input'), new FakeElement('textarea'), new FakeElement('select'), new FakeElement('div', { role: 'slider' }),
+    new FakeElement('button', { parent: dialog }), new FakeElement('button', { role: 'menuitem' }),
+  ];
+  for (const target of blocked) {
+    for (const [key, code] of LETTERS) assert.equal(press(target, key, code), '', `${target.tag} ${target.role} ${key}`);
+    assert.equal(press(target, ' ', 'Space'), '');
+  }
+});
+
+test('포커스: 마우스로 누른 단추만 포커스를 놓고, 키보드로 누른 단추와 창 안 단추는 그대로 둔다', () => {
+  const { click } = boot();
+  const mouse = new FakeElement('button');
+  click(new FakeElement('span', { parent: mouse }), 1);
+  assert.equal(mouse.blurred, 1);
+  const keyboard = new FakeElement('button');
+  click(keyboard, 0);
+  assert.equal(keyboard.blurred, 0);
+  const inDialog = new FakeElement('button', { parent: new FakeElement('div', { role: 'dialog' }) });
+  click(inDialog, 1);
+  assert.equal(inDialog.blurred, 0);
+});

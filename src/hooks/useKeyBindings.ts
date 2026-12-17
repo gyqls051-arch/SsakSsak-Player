@@ -59,6 +59,30 @@ const WIDGET_SELECTOR = [
   '[role="treeitem"]',
 ].join(',');
 
+/** 눌러서 쓰는 단추. 포커스가 있어도 글자 단축키는 듣는다. */
+const BUTTON_SELECTOR = 'button, a[href], [role="button"]';
+/** 이 안에서는 단추라도 모든 단축키를 막는다 (확인 창 · 메뉴 · 목록 상자). */
+const BLOCKING_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"]';
+
+/** 키보드로 단추를 누르거나 옮겨 다니는 키는 단추에 남겨 둔다. */
+function belongsToWidget(target: Element, key: string): boolean {
+  const widget = target.closest(WIDGET_SELECTOR);
+  if (!widget) return false;
+  if (!widget.matches(BUTTON_SELECTOR) || target.closest(BLOCKING_SELECTOR)) return true;
+  return key === ' ' || key === 'Enter' || key.startsWith('Arrow');
+}
+
+/**
+ * 마우스로 누른 단추에는 포커스를 남기지 않는다 — 그다음 Space 가 재생/멈춤이 된다.
+ * 키보드(Enter · Space)로 누른 클릭은 detail 이 0 이라 건드리지 않는다. 창 안 단추는 창의 포커스를 지킨다.
+ */
+function releaseMouseFocus(e: MouseEvent) {
+  if (e.detail === 0 || !(e.target instanceof Element)) return;
+  const button = e.target.closest<HTMLElement>(BUTTON_SELECTOR);
+  if (!button || button.closest(BLOCKING_SELECTOR)) return;
+  button.blur();
+}
+
 /**
  * Key resolution uses `event.code` (physical key, layout-independent) for letter
  * keys so the shortcuts work even when the user is in a Korean IME mode. Special
@@ -72,7 +96,7 @@ export function useKeyBindings(opts: Opts) {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || optsRef.current.enabled === false) return;
       const target = e.target;
-      if (target instanceof Element && target.closest(WIDGET_SELECTOR)) return;
+      if (target instanceof Element && belongsToWidget(target, e.key)) return;
 
       const ctrl = e.ctrlKey || e.metaKey;
       const shift = e.shiftKey;
@@ -268,7 +292,12 @@ export function useKeyBindings(opts: Opts) {
     };
 
     window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    // 캡처 단계: 단추가 확인 창을 열어도 그 창이 단추로 포커스를 되돌리지 않는다.
+    window.addEventListener('click', releaseMouseFocus, true);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      window.removeEventListener('click', releaseMouseFocus, true);
+    };
   }, []);
 }
 
