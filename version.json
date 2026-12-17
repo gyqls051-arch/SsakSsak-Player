@@ -3,5 +3,5 @@
   "min_supported_version": "0.1.0",
   "killswitch": false,
   "download_url": "https://github.com/gyqls051-arch/SsakSsak-Player/releases/latest",
-  "release_notes": "설치 파일 보호, 외부 링크 검증, 버전 · 업데이트 확인 창, 저장 경로와 종료 동작 안정성 개선"
+  "release_notes": "이름이 싹싹플레이어로 바뀌고 화면이 새로워졌어요. 단추를 누른 뒤 단축키가 안 듣던 문제와 파일 덮어쓰기 문제를 고쳤어요."
 }
