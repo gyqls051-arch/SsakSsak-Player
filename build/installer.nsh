@@ -379,7 +379,27 @@
   Pop $3
   Pop $2
 !macroend
+# electron-builder 26.8.1 의 multiUser.nsh(setInstallModePerUser)는 이전 설치 위치가 없는 새 설치에서
+# SHGetKnownFolderPath 가 돌려준 짧은 문자열 뒤로 NSIS_MAX_STRLEN(8192)자를 읽는다(*$2(&w8192 .s)).
+# 힙 배치에 따라 읽기 범위가 접근 불가 영역에 걸리면 System.dll 이 0xc0000005 로 설치 시작 직후 죽는다
+# (새 설치에서만, 가끔. 26.15 부터는 lstrcpynW 로 고쳐져 있다). 이전 설치 위치가 있으면 그 줄을 타지 않으므로,
+# 새 설치일 때만 기본 위치를 임시로 적어 두고 customInit 에서 바로 지운다. 나중에 설치가 진짜 위치를 다시 적는다.
+!macro preInit
+  !ifndef BUILD_UNINSTALLER
+    Var /GLOBAL ssakTempInstallKey
+    StrCpy $ssakTempInstallKey "0"
+    ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${If} $0 == ""
+      WriteRegStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+      StrCpy $ssakTempInstallKey "1"
+    ${EndIf}
+  !endif
+!macroend
 !macro customInit
+  ${If} $ssakTempInstallKey == "1"
+    DeleteRegValue HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+    DeleteRegKey /ifempty HKCU "${INSTALL_REGISTRY_KEY}"
+  ${EndIf}
   !insertmacro SSAK_BLOCK_UAC_ELEVATED ${SSAK_EXIT_PER_MACHINE}
   # 예전에 "모든 사용자"로 설치한 싹싹플레이어(HKLM)가 있으면 새로 설치하지 않고 멈춘다.
   # 설정과 최근 파일은 설치 폴더 밖(%APPDATA%)에 있어 제거해도 남는다. 관리자 권한 실행 자체는 막지 않는다.
