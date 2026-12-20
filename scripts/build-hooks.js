@@ -1,13 +1,23 @@
 'use strict';
 // electron-builder 훅.
+//  afterPack             : 설치본에 실제로 담긴 bin 폴더(mpv · FFmpeg)가 잠금 파일과 정확히 같은지 검사한다
 //  afterSign             : 실행 파일의 설명 · 제품 이름만 화면 이름(싹싹플레이어)으로 바꾼다
 //  afterAllArtifactBuild : 이 빌드의 커밋 · 버전 · 설치 파일 해시를 build-info.json 에 남김
 //                          → release-assets.js 가 예전 빌드의 설치 파일을 걸러 낸다
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { FIXED_NAME, currentSource, hashFile } = require('./release-assets.js');
 
 const root = path.resolve(__dirname, '..');
+
+async function afterPack(context) {
+  execFileSync('pwsh', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(__dirname, 'setup-binaries.ps1'),
+    '-VerifyOnly', '-BinDir', path.join(context.appOutDir, 'resources', 'bin'),
+  ], { stdio: 'inherit' });
+}
 
 // 탐색기의 '연결 프로그램'은 실행 파일의 FileDescription 을 보여 준다. productName 을 바꾸면 실행 파일 ·
 // 설치 폴더 이름까지 바뀌므로, electron-builder 가 값을 다 쓴 뒤(afterSign) 두 문자열만 덮어쓴다.
@@ -35,4 +45,4 @@ async function afterAllArtifactBuild({ outDir, artifactPaths = [] }) {
   return [];
 }
 
-module.exports = { afterSign, displayNameArgs, afterAllArtifactBuild };
+module.exports = { afterPack, afterSign, displayNameArgs, afterAllArtifactBuild };

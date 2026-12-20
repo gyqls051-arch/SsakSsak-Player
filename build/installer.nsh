@@ -342,17 +342,29 @@
 
 !macro customInit
   # 예전에 "모든 사용자"로 설치한 싹싹플레이어(HKLM)가 있으면 새로 설치하지 않고 멈춘다.
-  # 설정과 최근 파일은 설치 폴더 밖(%APPDATA%)에 있어 제거해도 남는다.
+  # 설정과 최근 파일은 설치 폴더 밖(%APPDATA%)에 있어 제거해도 남는다. 관리자 권한 실행 자체는 막지 않는다.
   ReadRegStr $0 HKLM "${UNINSTALL_REGISTRY_KEY}" UninstallString
   ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
   ${If} $0 != ""
   ${OrIf} $1 != ""
     ${IfNot} ${Silent}
-      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "예전에 모든 사용자용으로 설치한 싹싹플레이어가 있어요. 설정 > 앱에서 먼저 제거한 뒤 다시 실행해 주세요. 설정과 최근 파일은 그대로 남아요." /SD IDOK
+      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "예전에 모든 사용자용으로 설치한 싹싹플레이어가 있어요. 설정 > 앱에서 먼저 제거한 뒤 다시 실행해 주세요. 설정은 그대로 남아요." /SD IDOK
     ${EndIf}
     SetErrorLevel ${SSAK_EXIT_PER_MACHINE}
     Quit
   ${EndIf}
+  # 명령줄 /allusers 도 같은 안내로 멈춘다(제거기 · 설치 과정을 부르기 전). /D 폴더 지정은 막지 않는다.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/allusers" $1
+  ${IfNot} ${Errors}
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "이 앱은 지금 사용자용으로만 설치할 수 있어요." /SD IDOK
+    ${EndIf}
+    SetErrorLevel ${SSAK_EXIT_PER_MACHINE}
+    Quit
+  ${EndIf}
+  ClearErrors
 !macroend
 
 !macro customInstall

@@ -113,14 +113,12 @@ test('패키징: 잠금 파일에 있는 바이너리와 라이선스만 설치�
   const expected = [...lock.archives.flatMap((a) => Object.keys(a.files)), ...Object.keys(lock.licenses)];
   assert.deepEqual([...bin.filter].sort(), expected.sort());
   assert.match(pkg.scripts['electron:build'], /npm run verify:bin && npm run build && electron-builder/);
-  // afterPack(파일 목록 생성기)은 없앴다. 화면 이름 수정과 빌드 기록만 남긴다.
-  assert.equal(build.afterPack, undefined);
+  // 파일 목록 생성은 없앴고, 묶은 bin 확인(afterPack)은 남겼다.
   const hooks = require('../scripts/build-hooks.js');
-  for (const name of ['afterSign', 'afterAllArtifactBuild']) {
+  for (const name of ['afterPack', 'afterSign', 'afterAllArtifactBuild']) {
     assert.equal(build[name], 'scripts/build-hooks.js');
     assert.equal(typeof hooks[name], 'function');
   }
-  assert.equal(hooks.afterPack, undefined);
 });
 
 test('고지: 대응 소스가 확보되기 전에는 완료로 적지 않는다', () => {

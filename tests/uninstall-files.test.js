@@ -45,8 +45,9 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
   assert.equal(build.nsis.perMachine, false);
   assert.equal(build.nsis.allowElevation, false);
   assert.equal(build.nsis.allowToChangeInstallationDirectory, false);
-  // afterPack(파일 목록 생성기)은 없앴다. 화면 이름 수정과 빌드 기록만 남긴다.
-  assert.equal(build.afterPack, undefined);
+  // 파일 목록 생성은 없앴고, 묶은 bin 확인(afterPack)과 화면 이름 · 빌드 기록은 남긴다.
+  assert.equal(build.afterPack, 'scripts/build-hooks.js');
+  assert.match(fs.readFileSync(path.join(root, 'scripts', 'build-hooks.js'), 'utf8'), /async function afterPack[\s\S]*-VerifyOnly[\s\S]*resources.*bin/);
   assert.equal(build.afterSign, 'scripts/build-hooks.js');
   assert.equal(build.afterAllArtifactBuild, 'scripts/build-hooks.js');
   assert.equal(fs.existsSync(path.join(root, 'scripts', 'nsis-app-files.js')), false);
@@ -59,6 +60,7 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
     /!macro customInit[\s\S]*ReadRegStr \$0 HKLM "\$\{UNINSTALL_REGISTRY_KEY\}" UninstallString[\s\S]*ReadRegStr \$1 HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation[\s\S]*MessageBox MB_OK\|MB_ICONINFORMATION\|MB_SETFOREGROUND "예전에 모든 사용자용으로 설치한 싹싹플레이어가 있어요\.[^"]*" \/SD IDOK[\s\S]*SetErrorLevel \$\{SSAK_EXIT_PER_MACHINE\}[\s\S]*Quit/,
   );
   assert.match(nsh, /!define SSAK_EXIT_PER_MACHINE 5/);
+  assert.match(nsh, /!macro customInit[\s\S]*GetParameters[\s\S]*GetOptions\} \$0 "\/allusers"[\s\S]*SetErrorLevel \$\{SSAK_EXIT_PER_MACHINE\}[\s\S]*Quit/);
   assert.match(
     nsh,
     /!macro customHeader[\s\S]*!pragma warning disable 6029[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"[\s\S]*!pragma warning default 6029/,
@@ -329,6 +331,34 @@ SectionEnd
     foreign: 'kept',
     noVersion: 'kept',
   });
+});
+
+test('현재 사용자 고정: electron-builder 의 검사 이름(customInstallmode)에 우리 매크로가 잡힌다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
+  const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
+  const macro = nsh.match(/!macro customInstallMode[\s\S]*?!macroend/)[0];
+  const template = fs.readFileSync(path.join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'multiUserUi.nsh'), 'utf8');
+  // 템플릿이 쓰는 이름 그대로 검사하고 부른다(대소문자가 달라도 같은 매크로여야 한다).
+  assert.match(template, /!ifmacrodef customInstallmode\s+!insertmacro customInstallMode/);
+  const work = temp(t);
+  const run = (check) => compile(work, `
+Unicode true
+Name "t"
+OutFile "${path.join(work, 't.exe')}"
+SilentInstall silent
+Var isForceCurrentInstall
+${macro}
+!ifmacrodef ${check}
+  Section
+    !insertmacro customInstallMode
+    StrCmp $isForceCurrentInstall "1" +2
+      Abort
+  SectionEnd
+!else
+  !error "macro not seen"
+!endif
+`);
+  run('customInstallmode');
+  assert.throws(() => run('customInstallModeX'), /macro not seen/);
 });
 
 test('빌드 기록: 이번 빌드가 설치 파일을 만들었을 때만 쓴다', async (t) => {

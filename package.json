@@ -94,6 +94,7 @@
       "LICENSE",
       "THIRD_PARTY_LICENSES.md"
     ],
+    "afterPack": "scripts/build-hooks.js",
     "afterSign": "scripts/build-hooks.js",
     "afterAllArtifactBuild": "scripts/build-hooks.js",
     "win": {
