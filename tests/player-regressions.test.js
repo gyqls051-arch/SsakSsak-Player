@@ -136,6 +136,15 @@ test('포장: 작업 표시줄 ID 는 설치 ID 와 같고, 기본 파일 연결
   assert.doesNotMatch(nsh, /WriteRegStr\s+SHELL_CONTEXT\s+"Software\\Classes\\\.\$\{EXT\}"/);
 });
 
+test('자막 인코딩: 선택된 외부 자막이 있을 때만 다시 읽는다', () => {
+  const start = appSource.indexOf('const handleSubtitleEncoding = useCallback(');
+  const end = appSource.indexOf('// 영상 위 휠', start);
+  assert.ok(start >= 0 && end > start);
+  const handler = appSource.slice(start, end);
+  assert.match(handler, /getTracks\(\)\.catch\(\(\) => \[\]\)/);
+  assert.match(handler, /if \(tracks\.some\(\(t\) => t\.type === 'sub' && t\.external && t\.selected\)\) \{\s*await window\.offcut\.mpv\.command\('reloadSubs'\);/);
+});
+
 test('포장: 글꼴은 앱 안에서 읽고 라이선스를 함께 담는다', () => {
   const css = fs.readFileSync(path.join(root, 'src', 'index.css'), 'utf8');
   assert.doesNotMatch(css, /https?:\/\//);

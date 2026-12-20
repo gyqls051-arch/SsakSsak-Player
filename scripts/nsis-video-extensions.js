@@ -2,6 +2,7 @@
 // 영상 확장자 목록은 electron/media-extensions.json 한 곳에만 둔다.
 // 설치본(파일 연결 · 옛 연결 정리)이 같은 목록을 쓰도록 NSIS 매크로로 바꾼다.
 const fs = require('node:fs');
+const path = require('node:path');
 const { video } = require('../electron/media-extensions.json');
 
 function videoExtensions() {
@@ -27,3 +28,11 @@ function writeVideoExtensionsNsh(target) {
 }
 
 module.exports = { videoExtensions, renderVideoExtensionsNsh, writeVideoExtensionsNsh };
+
+// build/video-extensions.nsh 는 이 스크립트가 만든 파일이다. media-extensions.json 을 바꾸면
+// `npm run nsis:extensions` 로 다시 만들고 시험으로 같은지 확인한다.
+if (require.main === module) {
+  const target = path.join(__dirname, '..', 'build', 'video-extensions.nsh');
+  writeVideoExtensionsNsh(target);
+  console.log(`wrote ${path.relative(process.cwd(), target)}`);
+}

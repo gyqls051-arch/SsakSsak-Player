@@ -1,20 +1,12 @@
-# 설치본 제거 · 업데이트 때 앱이 설치한 파일만 지운다.
-#
-# electron-builder 의 기본 동작은 설치 폴더를 통째로(RMDir /r $INSTDIR) 지우므로, 사용자가 그 안에
-# 넣어 둔 영상 · 메모 · 다른 프로그램까지 사라진다. 여기서는 실제로 포장한 파일의 이름만 지우고,
-# 폴더는 비어 있을 때만 지운다.
-#
-# 파일 목록은 포장할 때마다 scripts/nsis-app-files.js 가 만든다 (scripts/build-hooks.js 의 afterPack).
-# 목록이 없으면 아래 !include 가 실패해 설치본 자체가 만들어지지 않는다.
+# 싹싹플레이어 파일 연결, 옛 이름 정리, 설치 범위 고정.
+# 설치 · 제거는 electron-builder 기본 동작(RMDir /r $INSTDIR)을 그대로 쓴다.
+# 파일 연결: electron-builder 의 fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다.
+# 앱 전용 ProgID(Ssgkimchi.SsakPlayer.<ext>)만 만들고 각 확장자의 OpenWithProgids 에만 등록한다.
 
-!include "$%SSAKSSAK_APP_FILES_NSH%"
+!include LogicLib.nsh
+
 # 영상 확장자 목록은 electron/media-extensions.json 에서 만든다 (scripts/nsis-video-extensions.js).
-!include "$%SSAKSSAK_VIDEO_EXTS_NSH%"
-# electron-builder 본 빌드에서만 기본 실행 중 검사(_CHECK_APP_RUNNING)에 필요한 함수를 포함한다.
-# installer.nsh 만 따로 컴파일하는 시험 스크립트에는 쓰지 않는 함수라 넣지 않는다.
-!ifdef PRODUCT_FILENAME
-  !include "getProcessInfo.nsh"
-!endif
+!include "${__FILEDIR__}\video-extensions.nsh"
 
 # 화면 이름은 싹싹플레이어로 바뀌었지만 0.3.1 까지는 실행 파일과 바로가기 · 설치 화면이
 # 옛 이름(싹싹김치 플레이어)이었다. 덮어 설치할 때 옛 실행 파일 · 옛 바로가기 · 옛 파일 연결만
@@ -25,113 +17,15 @@
 !define SSAK_LEGACY_UNINSTALL_NAME "Uninstall 싹싹김치 플레이어.exe"
 !define SSAK_LEGACY_SHORTCUT_NAME "싹싹김치 플레이어"
 
-# $R0: "0" 이면 정상, 아니면 옮기지 못한 파일.
-!macro ssakStashFile FILE
-  ${if} $R0 == "0"
-  ${andIf} ${FileExists} "$INSTDIR\${FILE}"
-  ${andIfNot} ${FileExists} "$INSTDIR\${FILE}\*.*"
-    ClearErrors
-    Rename "$INSTDIR\${FILE}" "$PLUGINSDIR\old-install\${FILE}"
-    ${if} ${Errors}
-      StrCpy $R0 "$INSTDIR\${FILE}"
-    ${endif}
-  ${endif}
+# 예전에 "모든 사용자"로 설치한 싹싹플레이어(HKLM 제거 정보)가 있으면 설치하지 않고 이 코드로 끝낸다.
+!define SSAK_EXIT_PER_MACHINE 5
+
+# 설치·제거 모두 현재 사용자로만 한다. 모든 사용자 선택 화면은 나오지 않는다(allowElevation: false).
+!macro customInstallMode
+  StrCpy $isForceCurrentInstall "1"
 !macroend
 
-# 되돌릴 자리에 파일이 있으면 Rename 이 실패하므로 덮어쓰지 않는다.
-!macro ssakRestoreFile FILE
-  ${if} ${FileExists} "$PLUGINSDIR\old-install\${FILE}"
-    Rename "$PLUGINSDIR\old-install\${FILE}" "$INSTDIR\${FILE}"
-  ${endif}
-!macroend
-
-# 정션 · 링크로 연결된 폴더를 거치면 설치 폴더 밖의 파일을 지우게 되므로 아무것도 건드리기 전에 멈춘다.
-# 0x0400 = FILE_ATTRIBUTE_REPARSE_POINT. 폴더가 없으면 -1 이다.
-!macro ssakRejectReparse DIR
-  StrCpy $0 "${DIR}"
-  System::Call 'kernel32::GetFileAttributesW(t r0)i.r1'
-  ${if} $1 <> -1
-    IntOp $1 $1 & 0x0400
-    ${if} $1 <> 0
-      DetailPrint "Linked folder, aborting: $0"
-      MessageBox MB_OK|MB_ICONSTOP "다른 폴더로 연결된 폴더(정션 · 링크)가 있어 아무것도 지우지 않고 멈췄습니다. 연결을 직접 확인해 정리한 뒤 다시 실행하세요.$\r$\n$\r$\n$0" /SD IDOK
-      Abort `Linked folder: "$0".`
-    ${endif}
-  ${endif}
-!macroend
-
-# 기본 실행 중 검사(_CHECK_APP_RUNNING)는 새 실행 파일 이름(싹싹플레이어.exe)만 본다.
-# 이름이 바뀌기 전 버전(싹싹김치 플레이어.exe)이 이 설치 폴더에서 재생 중이면 덮어 설치가
-# 그 파일을 못 지우고 남기므로, 같은 흐름으로 확인 → 닫기 → 기다리기를 한 번 더 한다.
-!macro customCheckAppRunning
-  Var /GLOBAL pid
-  !insertmacro IS_POWERSHELL_AVAILABLE
-  !insertmacro _CHECK_APP_RUNNING
-
-  ${if} ${FileExists} "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
-    !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
-    ${if} $R0 == 0
-      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "이전 버전(싹싹김치 플레이어)이 실행 중입니다.$\r$\n확인을 누르면 닫고 설치합니다.$\r$\n닫히지 않으면 직접 닫아 주세요." /SD IDOK IDOK ssakLegacyStop
-      Quit
-
-      ssakLegacyStop:
-      DetailPrint "$(appClosing)"
-      !insertmacro KILL_PROCESS "${SSAK_LEGACY_EXE_NAME}" 0
-      Sleep 300
-      StrCpy $R1 0
-
-      ssakLegacyLoop:
-        IntOp $R1 $R1 + 1
-        !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
-        ${if} $R0 == 0
-          Sleep 1000
-          !insertmacro KILL_PROCESS "${SSAK_LEGACY_EXE_NAME}" 1
-          !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
-          ${if} $R0 == 0
-            DetailPrint `Waiting for "${SSAK_LEGACY_EXE_NAME}" to close.`
-            Sleep 2000
-          ${else}
-            Goto ssakLegacyNotRunning
-          ${endif}
-        ${else}
-          Goto ssakLegacyNotRunning
-        ${endif}
-        ${if} $R1 > 1
-          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "이전 버전(싹싹김치 플레이어)을 닫지 못했습니다.$\r$\n직접 닫은 뒤 다시 시도를 눌러 주세요." /SD IDCANCEL IDRETRY ssakLegacyLoop
-          Quit
-        ${else}
-          Goto ssakLegacyLoop
-        ${endif}
-      ssakLegacyNotRunning:
-    ${endif}
-  ${endif}
-!macroend
-
-!macro customRemoveFiles
-  # 작업 폴더가 $INSTDIR 이면 빈 폴더도 지워지지 않는다.
-  SetOutPath $TEMP
-  !insertmacro ssakCheckAppDirs
-
-  ${if} ${isUpdated}
-    # 업데이트: 하나라도 사용 중이면 옮긴 파일을 모두 되돌리고 멈춘다 (기본 동작과 같은 보장).
-    InitPluginsDir
-    CreateDirectory "$PLUGINSDIR\old-install"
-    StrCpy $R0 "0"
-    !insertmacro ssakStashAppFiles
-    ${if} $R0 != "0"
-      DetailPrint "File is busy, aborting: $R0"
-      !insertmacro ssakRestoreAppFiles
-      Abort `Can't replace "$R0".`
-    ${endif}
-  ${endif}
-
-  !insertmacro ssakDeleteAppFiles
-  !insertmacro ssakRemoveEmptyDirs
-  ClearErrors
-!macroend
-
-# productName · 실행 파일 · 제품 이름은 모두 싹싹플레이어다. 설정 폴더(package.json name)와
-# 설치 폴더(appId 기준 · 이름과 무관)는 그대로라 기존 사용자의 설정이 남는다.
+# productName · 실행 파일 · 제품 이름은 모두 싹싹플레이어다.
 # 설치/제거 화면 이름은 productName 에 기대지 않고 여기서 한 번 더 고정한다.
 # electron-builder 기본 템플릿이 먼저 Name 을 선언하므로 warning 6029(-WX 오류)를 해당 줄에서만 끈다.
 !macro customHeader
@@ -140,14 +34,6 @@
   BrandingText "싹싹플레이어 ${VERSION}"
   !pragma warning default 6029
 !macroend
-
-# 파일 연결: electron-builder 의 fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다.
-# 앱 전용 ProgID(Ssgkimchi.SsakPlayer.<ext>)만 만들고 각 확장자의 OpenWithProgids 에만 등록한다.
-!ifndef BUILD_UNINSTALLER
-  !ifdef APP_ID
-    Var /GLOBAL ssakLegacyVideoFile
-  !endif
-!endif
 
 # $R0 의 명령 끝이 이 앱 실행 파일(지금 이름 또는 옛 이름)을 여는 모양인지 본다. 결과는 $R9("1" 또는 "0").
 !macro ssakCommandPointsToApp
@@ -210,17 +96,17 @@
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Video File"
 !macroend
 
-!macro ssakCleanMarkedLegacyVideoFile
-  ${if} $ssakLegacyVideoFile == $installMode
-    ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\Video File\shell\open\command" ""
-    !insertmacro ssakCommandPointsToApp
-    ${if} $R0 == ""
-    ${orIf} $R9 == "1"
-      !insertmacro ssakCleanLegacyVideoExtensions
-    ${endif}
-    ${if} $R9 == "1"
-      DeleteRegKey SHELL_CONTEXT "Software\Classes\Video File"
-    ${endif}
+# generic "Video File" 이 우리 실행 파일을 가리킬 때만 정리한다.
+# 확장자 기본값이 이 ProgID 를 가리키면 매달린 연결을 막기 위해 그 값만 지운다.
+!macro ssakCleanLegacyVideoFile
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\Video File\shell\open\command" ""
+  !insertmacro ssakCommandPointsToApp
+  ${if} $R0 == ""
+  ${orIf} $R9 == "1"
+    !insertmacro ssakCleanLegacyVideoExtensions
+  ${endif}
+  ${if} $R9 == "1"
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\Video File"
   ${endif}
 !macroend
 
@@ -238,15 +124,6 @@
 !macro ssakUnregisterOpenWith EXT
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "Ssgkimchi.SsakPlayer.${EXT}"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\Ssgkimchi.SsakPlayer.${EXT}"
-!macroend
-
-!macro customInit
-  StrCpy $ssakLegacyVideoFile "0"
-  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\Video File\shell\open\command" ""
-  !insertmacro ssakCommandPointsToApp
-  ${if} $R9 == "1"
-    StrCpy $ssakLegacyVideoFile $installMode
-  ${endif}
 !macroend
 
 # 바로가기(.lnk)가 실제로 EXPECTED_EXE 를 가리킬 때만 OUT_FLAG 에 "1" 을 넣는다.
@@ -463,8 +340,23 @@
   ${endif}
 !macroend
 
+!macro customInit
+  # 예전에 "모든 사용자"로 설치한 싹싹플레이어(HKLM)가 있으면 새로 설치하지 않고 멈춘다.
+  # 설정과 최근 파일은 설치 폴더 밖(%APPDATA%)에 있어 제거해도 남는다.
+  ReadRegStr $0 HKLM "${UNINSTALL_REGISTRY_KEY}" UninstallString
+  ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $0 != ""
+  ${OrIf} $1 != ""
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "예전에 모든 사용자용으로 설치한 싹싹플레이어가 있어요. 설정 > 앱에서 먼저 제거한 뒤 다시 실행해 주세요. 설정과 최근 파일은 그대로 남아요." /SD IDOK
+    ${EndIf}
+    SetErrorLevel ${SSAK_EXIT_PER_MACHINE}
+    Quit
+  ${EndIf}
+!macroend
+
 !macro customInstall
-  !insertmacro ssakCleanMarkedLegacyVideoFile
+  !insertmacro ssakCleanLegacyVideoFile
 
   !insertmacro ssakRegisterVideoExtensions
 
