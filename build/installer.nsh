@@ -323,7 +323,7 @@
 
 # 옛 실행 파일이 우리 앱(제품 이름이 새 이름이거나 옛 이름)일 때만 지운다.
 # 사용자가 같은 이름으로 넣어 둔 다른 파일은 제품 이름이 달라 남는다.
-!macro ssakDeleteOldExeIfOurs FILE
+!macro ssakDeleteOldExeIfOursImpl FILE STRICT
   ${if} ${FileExists} "${FILE}"
   ${andIfNot} ${FileExists} "${FILE}\*.*"
     Push $R9
@@ -333,12 +333,28 @@
       ClearErrors
       SetFileAttributes "${FILE}" NORMAL
       Delete "${FILE}"
-      ${if} ${Errors}
-        DetailPrint "Old executable is in use, leaving it: ${FILE}"
+      ${if} ${FileExists} "${FILE}"
+        ${if} "${STRICT}" == "1"
+          ${IfNot} ${Silent}
+            MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND "예전 플레이어 제거 파일을 정리하지 못해 설치를 멈췄습니다. 백업 폴더의 restore.cmd로 되돌리거나 파일 잠금을 푼 뒤 다시 설치해 주세요." /SD IDOK
+          ${EndIf}
+          SetErrorLevel 87
+          Quit
+        ${else}
+          DetailPrint "Old executable is in use, leaving it: ${FILE}"
+        ${endif}
       ${endif}
     ${endif}
     Pop $R9
   ${endif}
+!macroend
+
+!macro ssakDeleteOldExeIfOurs FILE
+  !insertmacro ssakDeleteOldExeIfOursImpl "${FILE}" "0"
+!macroend
+
+!macro ssakDeleteOldExeIfOursStrict FILE
+  !insertmacro ssakDeleteOldExeIfOursImpl "${FILE}" "1"
 !macroend
 
 ; UAC 로 권한을 올려 실행한 설치 파일은 막는다(일반 권한에서 쓸 수 있는 HKCU 의 옛 제거기를 올라간 권한으로 돌리게 되므로).
@@ -444,8 +460,8 @@
   !insertmacro ssakRepointShortcut "$SMPROGRAMS\${SSAK_PRODUCT_NAME}.lnk" "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
 
   # 옛 실행 파일 · 옛 제거 파일은 우리 앱일 때만 지운다.
-  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
-  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
+  !insertmacro ssakDeleteOldExeIfOursStrict "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakDeleteOldExeIfOursStrict "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
 
   System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
 
