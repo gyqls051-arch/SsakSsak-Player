@@ -11,7 +11,7 @@ const mpvSource = fs.readFileSync(path.join(root, 'electron', 'mpv-controller.js
 const windowsSource = fs.readFileSync(path.join(root, 'electron', 'windows.js'), 'utf8');
 const autoHideSource = fs.readFileSync(path.join(root, 'src', 'hooks', 'useAutoHideUI.ts'), 'utf8');
 
-test('P1: 파일 하나를 열어도 폴더 목록을 지우지 않고, 폴더는 열기에 성공한 뒤에만 바꾼다', () => {
+test('P1: 파일 하나를 열어도 폴더 목록을 지우지 않고, 폴더 목록은 첫 자동 재생 전에 저장한다', () => {
   const start = appSource.indexOf('const openTarget = useCallback(');
   const end = appSource.indexOf('const performOpenRef = useRef(performOpen);');
   assert.ok(start >= 0 && end > start);
@@ -19,9 +19,9 @@ test('P1: 파일 하나를 열어도 폴더 목록을 지우지 않고, 폴더�
   assert.ok(opening.includes('await window.offcut.mpv.open(target)'), 'mpv.open 호출을 찾는다');
   assert.equal(/usePlaylistStore|setPlaylist|\.clear\(\)/.test(opening), false, '목록은 사용자가 직접 지울 때만 지운다');
   const folder = appSource.slice(appSource.indexOf('const openFolder = useCallback('), appSource.indexOf('const openPlaylistFile = useCallback('));
-  const openCall = folder.indexOf('await openTarget(file, requestId)');
-  const setCall = folder.indexOf('setPlaylist(');
-  assert.ok(openCall > 0 && setCall > openCall, '열기에 성공한 뒤에만 목록을 바꾼다');
+  assert.match(folder, /openFolderList\(\{/, '앞 영상이 깨져도 목록을 먼저 저장하는 공용 흐름을 쓴다');
+  assert.match(folder, /save: \(folder, files\) => usePlaylistStore\.getState\(\)\.setPlaylist\(folder, files\)/);
+  assert.match(folder, /showFailure\('폴더의 영상을 열지 못했어요'/);
 });
 
 test('P2: 파일을 바꾸기 직전 현재 위치를 저장하고 저장된 재생 설정을 먼저 적용한다', () => {

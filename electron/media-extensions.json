@@ -1,0 +1,5 @@
+{
+  "video": ["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "ogv"],
+  "audio": ["mp3", "aac", "m4a", "wav", "flac", "opus", "ogg"],
+  "subtitle": ["srt", "ass", "ssa", "vtt", "sub", "sup"]
+}

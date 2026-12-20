@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-
-const VIDEO_EXTS = /\.(mp4|mkv|mov|avi|webm|m4v|wmv|flv|ts|mts|m2ts|mpg|mpeg|3gp|ogv)$/i;
+import { isVideoPath } from '../utils/mediaExtensions';
 
 /**
  * Window-wide file drag & drop handler. Calls `onFile` with the absolute path
@@ -48,7 +47,7 @@ export function useDragDrop(
         onError('파일 경로를 가져올 수 없어요');
         return;
       }
-      if (!VIDEO_EXTS.test(path)) {
+      if (!isVideoPath(path)) {
         onError('지원하지 않는 파일 형식이에요');
         return;
       }

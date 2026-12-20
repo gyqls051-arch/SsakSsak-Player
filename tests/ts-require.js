@@ -24,12 +24,18 @@ function loadTs(entry, mocks = {}) {
   const load = (file) => {
     const resolved = path.normalize(file);
     if (cache.has(resolved)) return cache.get(resolved).exports;
+    if (resolved.endsWith('.json')) {
+      const module = { exports: JSON.parse(fs.readFileSync(resolved, 'utf8')) };
+      cache.set(resolved, module);
+      return module.exports;
+    }
     const source = fs.readFileSync(resolved, 'utf8');
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         target: ts.ScriptTarget.ES2022,
         jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
       },
     });
     const module = { exports: {} };

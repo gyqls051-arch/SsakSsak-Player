@@ -95,14 +95,29 @@ export function useKeyBindings(opts: Opts) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || optsRef.current.enabled === false) return;
-      const target = e.target;
-      if (target instanceof Element && belongsToWidget(target, e.key)) return;
-
       const ctrl = e.ctrlKey || e.metaKey;
       const shift = e.shiftKey;
       const alt = e.altKey;
       const code = e.code;
       const key = e.key;
+
+      // 전체 화면 나가기: 영상이 없거나(첫 화면 · 열기 실패 직후) 단추에 포커스가 있어도 듣는다.
+      // 팝업이 떠 있을 때는 enabled 가 false 라 팝업 쪽 Esc 처리에 맡긴다.
+      if (key === 'Escape' && !ctrl && !alt && !shift) {
+        e.preventDefault();
+        if (!e.repeat) {
+          void window.offcut.window
+            .isFullscreen()
+            .then((isFs) => {
+              if (isFs) return window.offcut.window.toggleFullscreen();
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      const target = e.target;
+      if (target instanceof Element && belongsToWidget(target, e.key)) return;
       const runOnce = (action: () => void) => {
         e.preventDefault();
         if (!e.repeat) action();
@@ -173,16 +188,6 @@ export function useKeyBindings(opts: Opts) {
           return;
         case 'Enter':
           runOnce(() => void window.offcut.window.toggleFullscreen());
-          return;
-        case 'Escape':
-          runOnce(() => {
-            void window.offcut.window
-              .isFullscreen()
-              .then((isFs) => {
-                if (isFs) return window.offcut.window.toggleFullscreen();
-              })
-              .catch(() => {});
-          });
           return;
         case 'ArrowLeft':
           e.preventDefault();

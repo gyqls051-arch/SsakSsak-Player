@@ -78,6 +78,27 @@ test('extractFileArg: argv에서 첫 재생 가능 파일만 추출', () => {
   assert.equal(utils.extractFileArg(['electron', dir], dir), null); // 디렉터리 제외
 });
 
+test('readOpenRequest: 탐색기에서 못 연 파일은 이유를 돌려주고, 정상 파일이 있으면 그것을 연다', () => {
+  const dir = tmpdir();
+  const media = path.join(dir, 'movie.mkv');
+  const txt = path.join(dir, 'note.txt');
+  fs.writeFileSync(media, 'x');
+  fs.writeFileSync(txt, 'x');
+  const missing = path.join(dir, '없는.mp4');
+  assert.deepEqual(utils.readOpenRequest(['electron', '.', missing], dir), {
+    file: null,
+    failure: `파일을 찾을 수 없습니다: ${missing}`,
+  });
+  assert.deepEqual(utils.readOpenRequest(['electron', '.', '--flag'], dir), { file: null, failure: null });
+  assert.deepEqual(utils.readOpenRequest(['electron', dir], dir), { file: null, failure: null });
+  assert.deepEqual(utils.readOpenRequest(['electron', txt], dir), {
+    file: null,
+    failure: `지원하지 않는 파일 형식입니다: ${txt}`,
+  });
+  assert.deepEqual(utils.readOpenRequest(['electron', missing, media], dir), { file: media, failure: null });
+  assert.deepEqual(utils.readOpenRequest(['electron', 'movie.mkv'], dir), { file: media, failure: null });
+});
+
 test('uniquePath: 충돌 시 _2 접미사, 덮어쓰기 없음', () => {
   const dir = tmpdir();
   const p = path.join(dir, 'cap.png');

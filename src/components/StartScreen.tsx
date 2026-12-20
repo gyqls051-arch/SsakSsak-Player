@@ -3,6 +3,7 @@ import character from '../assets/brand/character.svg';
 import { useRecentFiles } from '../hooks/useRecentFiles';
 import { useSettingsStore } from '../store/settingsStore';
 import { focusAfterRemove } from '../utils/recentList';
+import { VIDEO_FORMAT_HINT } from '../utils/mediaExtensions';
 import Icon from './Icon';
 import RecentRow from './RecentRow';
 
@@ -46,7 +47,7 @@ export default function StartScreen({ onOpenDialog, onOpenFolder, onOpenFile, on
                 폴더 열기
               </button>
             </div>
-            <p className="mt-4 text-[13px] tracking-normal text-mute">MP4 · MKV · MOV · AVI · WebM · WMV · FLV · TS · MPEG</p>
+            <p className="mt-4 text-[13px] tracking-normal text-mute">{VIDEO_FORMAT_HINT}</p>
           </div>
           <span
             aria-hidden="true"

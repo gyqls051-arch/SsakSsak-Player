@@ -68,6 +68,7 @@ const ALLOWED_SET_PROPS = new Set([
   'sub-delay',
   'audio-delay',
   'sub-scale',
+  'sub-codepage',
   'video-rotate',
   'video-aspect-override',
   'video-zoom',
@@ -92,6 +93,46 @@ const ALLOWED_GET_PROPS = new Set([
   'video-rotate',
   'video-zoom',
 ]);
+
+/** 앱이 mpv 를 띄울 때 넘기는 인자. 시험에서도 이 목록을 그대로 써서 실제 mpv 로 확인한다. */
+function buildMpvArgs(opts = {}) {
+  const args = [
+    '--keep-open=always',
+    '--idle=yes',
+    // 사용자 · 시스템 mpv.conf 와 input.conf, 사용자 스크립트 · ytdl 훅 · 내장 보조 스크립트를
+    // 읽지 않는다. 로컬 재생에 필요한 동작은 아래 인자와 앱의 IPC 명령으로만 정한다.
+    '--no-config',
+    '--load-scripts=no',
+    '--no-ytdl',
+    '--load-stats-overlay=no',
+    '--load-console=no',
+    '--load-commands=no',
+    '--load-select=no',
+    '--load-positioning=no',
+    '--load-auto-profiles=no',
+    '--load-context-menu=no',
+    // 영상 안의 외부 파일 · 인터넷 주소 참조(재생목록 · ordered chapters · MOV 참조 등)를 따르지 않는다.
+    // 같은 이름의 외부 자막 자동 탐색(--sub-auto)은 이 옵션과 별개로 유지된다.
+    '--access-references=no',
+    '--no-input-default-bindings',
+    '--input-vo-keyboard=no',
+    '--osc=no',
+    '--osd-bar=no',
+    '--no-border',
+    '--hwdec=auto-safe',
+    '--vo=gpu-next',
+    '--volume-max=150',
+    '--screenshot-jpeg-quality=95',
+    '--sub-auto=fuzzy',
+    '--sub-file-paths=subs;sub;자막',
+  ];
+  if (opts.wid) {
+    args.push(`--wid=${opts.wid}`);
+  } else {
+    args.push('--force-window=yes', '--title=싹싹플레이어 — Video');
+  }
+  return args;
+}
 
 class MpvController {
   /**
@@ -143,26 +184,7 @@ class MpvController {
   }
 
   async _start() {
-    const args = [
-      '--keep-open=always',
-      '--idle=yes',
-      '--no-input-default-bindings',
-      '--input-vo-keyboard=no',
-      '--osc=no',
-      '--osd-bar=no',
-      '--no-border',
-      '--hwdec=auto-safe',
-      '--vo=gpu-next',
-      '--volume-max=150',
-      '--screenshot-jpeg-quality=95',
-      '--sub-auto=fuzzy',
-      '--sub-file-paths=subs;sub;자막',
-    ];
-    if (this.opts.wid) {
-      args.push(`--wid=${this.opts.wid}`);
-    } else {
-      args.push('--force-window=yes', '--title=싹싹플레이어 — Video');
-    }
+    const args = buildMpvArgs(this.opts);
 
     const mpv = new NodeMpv(
       {
@@ -513,6 +535,8 @@ class MpvController {
         return this.mpv.setProperty('sid', args[0]);
       case 'addSub':
         return this.mpv.command('sub-add', [String(args[0]), 'select']);
+      case 'reloadSubs':
+        return this.mpv.command('sub-reload', []);
       default:
         throw new Error(`Disallowed mpv command: ${String(cmd)}`);
     }
@@ -589,4 +613,4 @@ class MpvController {
   }
 }
 
-module.exports = { MpvController };
+module.exports = { MpvController, buildMpvArgs };

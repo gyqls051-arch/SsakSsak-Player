@@ -23,18 +23,24 @@ class FakeElement {
   blur() { this.blurred += 1; }
 }
 
-function boot() {
+function boot(filename = 'a.mp4') {
   const listeners = {};
   const calls = [];
   global.Element = FakeElement;
   global.window = {
     addEventListener: (type, fn) => { listeners[type] = fn; },
     removeEventListener: () => {},
-    offcut: { mpv: { command: (name) => calls.push(name) }, window: { toggleFullscreen: () => calls.push('fullscreen') } },
+    offcut: {
+      mpv: { command: (name) => calls.push(name) },
+      window: {
+        isFullscreen: () => Promise.resolve(true),
+        toggleFullscreen: () => { calls.push('fullscreen'); return Promise.resolve(false); },
+      },
+    },
   };
   const { useKeyBindings } = loadTs(path.join(__dirname, '..', 'src', 'hooks', 'useKeyBindings.ts'), {
     react: { useRef: (value) => ({ current: value }), useEffect: (fn) => fn() },
-    '../store/playerStore': { usePlayerStore: { getState: () => ({ filename: 'a.mp4', speed: 1, volume: 50, duration: 100 }) } },
+    '../store/playerStore': { usePlayerStore: { getState: () => ({ filename, speed: 1, volume: 50, duration: 100 }) } },
     '../utils/playbackCommands': { setSpeed: () => {}, setVolume: () => calls.push('volume'), toggleMute: () => calls.push('mute') },
   });
   const noop = (name) => () => calls.push(name);
@@ -44,7 +50,7 @@ function boot() {
     listeners.keydown({ target, key, code, preventDefault: () => {} });
     return calls.join();
   };
-  return { press, click: (target, detail) => listeners.click({ target, detail }) };
+  return { press, calls, click: (target, detail) => listeners.click({ target, detail }) };
 }
 
 const LETTERS = [['m', 'KeyM', 'mute'], ['f', 'KeyF', 'fullscreen'], ['s', 'KeyS', 'capture'], ['n', 'KeyN', 'note'], ['i', 'KeyI', 'in'], ['o', 'KeyO', 'out']];
@@ -68,6 +74,18 @@ test('단축키: 글 입력칸 · 선택 상자 · 확인 창 · 메뉴에서는
   for (const target of blocked) {
     for (const [key, code] of LETTERS) assert.equal(press(target, key, code), '', `${target.tag} ${target.role} ${key}`);
     assert.equal(press(target, ' ', 'Space'), '');
+  }
+});
+
+test('전체 화면: 첫 화면(영상 없음)과 열기 실패 뒤에도 단추에 포커스가 있어도 Esc 로 전체 화면을 나간다', async () => {
+  for (const filename of [null, 'a.mp4']) {
+    for (const target of [new FakeElement('div'), new FakeElement('button')]) {
+      const { press, calls } = boot(filename);
+      assert.equal(press(target, 'Escape', 'Escape'), '');
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(calls.join(), 'fullscreen', `${filename} ${target.tag}`);
+    }
   }
 });
 

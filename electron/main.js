@@ -1,9 +1,9 @@
 const { app, BrowserWindow, Menu, protocol } = require('electron');
 const state = require('./state.js');
-const { createMainWindow, warmupMpv, openFileInRenderer } = require('./windows.js');
+const { createMainWindow, warmupMpv, openFileInRenderer, openFailureInRenderer } = require('./windows.js');
 const { registerIpc, registerProtocols } = require('./ipc.js');
 const { cleanupApp } = require('./cleanup.js');
-const { extractFileArg, trackOperation } = require('./utils.js');
+const { readOpenRequest, trackOperation } = require('./utils.js');
 
 // 작업 표시줄 · 알림 · 바로 가기가 한 묶음이 되게 package.json 의 build.appId 와 같게 둔다.
 // app.setName 은 부르지 않는다. 설정 폴더 이름이 바뀌어 기존 설정 · 메모 · 이어보기가 끊긴다.
@@ -39,16 +39,18 @@ if (!gotLock) {
   registerIpc();
 
   // File passed on first launch (file association / "open with").
-  const initialOpenPath = extractFileArg(process.argv);
-  if (initialOpenPath) state.pendingOpenPaths.push(initialOpenPath);
+  const initialOpen = readOpenRequest(process.argv);
+  if (initialOpen.file) state.pendingOpenPaths.push(initialOpen.file);
+  else if (initialOpen.failure) state.pendingOpenFailures.push(initialOpen.failure);
 
   app.on('second-instance', (_evt, argv, workingDir) => {
     if (state.mainWindow && !state.mainWindow.isDestroyed()) {
       if (state.mainWindow.isMinimized()) state.mainWindow.restore();
       state.mainWindow.focus();
     }
-    const file = extractFileArg(argv, workingDir);
-    if (file) openFileInRenderer(file);
+    const request = readOpenRequest(argv, workingDir);
+    if (request.file) openFileInRenderer(request.file);
+    else if (request.failure) openFailureInRenderer(request.failure);
   });
 
   app.whenReady().then(async () => {

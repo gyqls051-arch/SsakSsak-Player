@@ -33,15 +33,17 @@ const electron = {
 stub('electron', electron);
 
 // 실제 프로세스를 띄우는 가짜 mpv. stubborn 이면 종료 부탁을 무시한다.
-const fake = { stubborn: false, instances: [], neverReady: false };
+const fake = { stubborn: false, instances: [], neverReady: false, args: null, props: [], commands: [] };
 stub('node-mpv', class extends EventEmitter {
-  constructor() { super(); fake.instances.push(this); }
+  constructor(options, args) { super(); fake.instances.push(this); fake.args = args; }
   async start() {
     this.mpvPlayer = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     await new Promise((resolve) => this.mpvPlayer.once('spawn', resolve));
     if (fake.neverReady) await new Promise(() => {});
   }
   async observeProperty() {}
+  async setProperty(name, value) { fake.props.push([name, value]); }
+  async command(cmd, args) { fake.commands.push([cmd, args]); return {}; }
   async quit() { if (!fake.stubborn) this.mpvPlayer.kill(); }
 });
 
@@ -51,7 +53,8 @@ const { MpvController } = require('../electron/mpv-controller.js');
 require('../electron/ipc.js').registerIpc();
 
 const frame = { url: 'http://localhost:3011/' };
-const webContents = { mainFrame: frame, send() {} };
+const sent = [];
+const webContents = { mainFrame: frame, send: (...args) => sent.push(args) };
 state.mainWindow = { webContents, isDestroyed: () => false };
 const call = (channel, ...args) => handlers.get(channel)({ sender: webContents, senderFrame: frame }, ...args);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -268,6 +271,57 @@ test('종료: mpv 프로세스가 실제로 끝난 뒤에 끝났다고 하고, �
     fake.neverReady = false;
     bystander.kill();
   }
+});
+
+test('mpv: 참조를 막고 사용자 설정 · 스크립트를 읽지 않으며, 자막 자동 탐색과 인코딩 명령은 남긴다', async () => {
+  fake.stubborn = false;
+  const controller = new MpvController({ mpvBinary: 'mpv.exe' });
+  try {
+    await controller.warmup();
+    const args = fake.args;
+    for (const flag of [
+      '--no-config', '--load-scripts=no', '--no-ytdl', '--access-references=no',
+      '--load-stats-overlay=no', '--load-console=no', '--load-commands=no',
+      '--load-select=no', '--load-positioning=no', '--load-auto-profiles=no', '--load-context-menu=no',
+    ]) {
+      assert.ok(args.includes(flag), flag);
+    }
+    assert.ok(args.includes('--sub-auto=fuzzy'));
+    assert.ok(args.includes('--sub-file-paths=subs;sub;자막'));
+    assert.equal(args.some((a) => a.startsWith('--autoload-files=no')), false, '외부 자막 자동 탐색을 막지 않는다');
+    await controller.setProperty('sub-codepage', '+cp949');
+    await controller.command('reloadSubs');
+    assert.deepEqual(fake.props.at(-1), ['sub-codepage', '+cp949']);
+    assert.deepEqual(fake.commands.at(-1), ['sub-reload', []]);
+  } finally {
+    await controller.dispose();
+  }
+});
+
+test('탐색기 열기 실패: 대기 중이던 이유를 렌더러 준비 뒤 app:open-failure 로 보낸다', async () => {
+  sent.length = 0;
+  state.rendererReady = false;
+  state.pendingOpenFailures.push('파일을 찾을 수 없습니다: Z:\\없는.mp4');
+  try {
+    await call('app:rendererReady');
+    assert.deepEqual(
+      sent.filter(([channel]) => channel === 'app:open-failure'),
+      [['app:open-failure', '파일을 찾을 수 없습니다: Z:\\없는.mp4']],
+    );
+    assert.deepEqual(state.pendingOpenFailures, []);
+  } finally {
+    state.pendingOpenFailures.length = 0;
+  }
+});
+
+test('더블클릭 시간: 윈도우 레지스트리 출력을 읽고, IPC 로 값을 돌려준다', async () => {
+  const { parseDoubleClickTime } = require('../electron/system-prefs.js');
+  const output = '\r\nHKEY_CURRENT_USER\\Control Panel\\Mouse\r\n    DoubleClickSpeed    REG_SZ    750\r\n\r\n';
+  assert.equal(parseDoubleClickTime(output), 750);
+  assert.equal(parseDoubleClickTime('아무것도 없음'), null);
+  assert.equal(parseDoubleClickTime('DoubleClickSpeed REG_SZ 99999'), 5000, '최대값으로 자른다');
+  const ms = await call('window:getDoubleClickTime');
+  assert.ok(Number.isFinite(ms) && ms >= 100 && ms <= 5000, String(ms));
 });
 
 test.after(() => fs.rmSync(userData, { recursive: true, force: true }));

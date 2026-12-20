@@ -55,8 +55,11 @@ export default function ExitAdModal({ promptId, working, switched, onClose }: Pr
             </p>
           )}
           <SaveWarning className="rounded-2xl" />
-          {/* 낮은 창에서는 그림을 줄여 아래 단추와 제목이 함께 보이게 한다. */}
-          <PromoBanner banner={EXIT_BANNER} className="mx-auto w-[min(100%,calc((100vh-230px)*1.2))]" />
+          {/* 내보내기 중에는 작업 손실 안내와 결정 단추가 먼저 보이도록 광고를 넣지 않는다.
+              낮은 창에서는 그림을 줄여 아래 단추와 제목이 함께 보이게 한다. */}
+          {!working && (
+            <PromoBanner banner={EXIT_BANNER} className="mx-auto w-[min(100%,calc((100vh-230px)*1.2))]" />
+          )}
         </div>
         <div className="dialog-foot">
           <button data-autofocus onClick={cancelQuit} className="btn h-11 flex-1">

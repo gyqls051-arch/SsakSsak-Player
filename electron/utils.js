@@ -4,6 +4,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const state = require('./state.js');
+const { video: VIDEO_EXTS, audio: AUDIO_EXTS, subtitle: SUBTITLE_EXTS } = require('./media-extensions.json');
 
 const MAX_COMPONENT_BYTES = 180;
 const CHILD_KILL_GRACE_MS = 1_500;
@@ -502,11 +503,7 @@ function getHwnd(win) {
 
 // Allowed media input extensions for ffmpeg/ffprobe. Mirrors the open-dialog
 // video filters plus common audio containers we might probe/transcode.
-const ALLOWED_INPUT_EXTS = new Set([
-  '.mp4', '.mkv', '.mov', '.avi', '.webm', '.m4v', '.wmv', '.flv',
-  '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.3gp', '.ogv',
-  '.mp3', '.aac', '.m4a', '.wav', '.flac', '.opus', '.ogg',
-]);
+const ALLOWED_INPUT_EXTS = new Set([...VIDEO_EXTS, ...AUDIO_EXTS].map((ext) => `.${ext}`));
 
 const NAME_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -520,8 +517,6 @@ async function listVideoFiles(dir) {
     .map((e) => path.join(dir, e.name))
     .sort(NAME_ORDER.compare);
 }
-
-const SUBTITLE_EXTS = ['srt', 'ass', 'ssa', 'vtt', 'sub', 'sup'];
 
 /** 자막으로 열어도 되는 실제 파일인지 확인하고 정규화한 경로를 준다. */
 function validateSubtitleInput(value) {
@@ -539,24 +534,47 @@ function validateSubtitleInput(value) {
   return canonical;
 }
 
+// 파일 인자 하나를 검사한다. 성공하면 { file }, 열 수 없으면 { failure }.
+// '.' 같은 앱 폴더(개발 실행)와 폴더 인자는 파일 요청이 아니므로 null 로 건너뛴다.
+function inspectFileArg(raw, cwd) {
+  if (!raw || raw.startsWith('-')) return null;
+  const p = path.resolve(cwd, raw);
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      return { failure: `파일을 찾을 수 없습니다: ${p}` };
+    }
+    if (error.code === 'EACCES' || error.code === 'EPERM') {
+      return { failure: `파일에 접근할 수 없습니다: ${p}` };
+    }
+    return { failure: `파일을 열 수 없습니다: ${p} (${error.code || '알 수 없는 오류'})` };
+  }
+  if (!st.isFile()) return null;
+  if (ALLOWED_INPUT_EXTS.has(path.extname(p).toLowerCase())) return { file: p };
+  return { failure: `지원하지 않는 파일 형식입니다: ${p}` };
+}
+
+// 탐색기 · 연결 프로그램 · 두 번째 실행이 넘긴 argv 에서 첫 재생 가능 파일을 찾고,
+// 찾지 못했을 때는 왜 열 수 없는지 알려 줄 실패 문구를 함께 돌려준다.
+function readOpenRequest(argv, cwd = process.cwd()) {
+  let failure = null;
+  for (const raw of argv.slice(1)) {
+    const result = inspectFileArg(raw, cwd);
+    if (!result) continue;
+    if (result.file) return { file: result.file, failure: null };
+    failure ??= result.failure;
+  }
+  return { file: null, failure };
+}
+
 // Extract the first playable media file from a process argv array. Used for
 // file-association launches and second-instance forwarding.
 // dev argv looks like [electron.exe, '.', file] — '.' is a directory and is
 // filtered out by the isFile() check.
 function extractFileArg(argv, cwd = process.cwd()) {
-  for (const raw of argv.slice(1)) {
-    if (!raw || raw.startsWith('-')) continue;
-    const p = path.resolve(cwd, raw);
-    let st;
-    try {
-      st = fs.statSync(p);
-    } catch {
-      continue;
-    }
-    if (!st.isFile()) continue;
-    if (ALLOWED_INPUT_EXTS.has(path.extname(p).toLowerCase())) return p;
-  }
-  return null;
+  return readOpenRequest(argv, cwd).file;
 }
 
 // Validate a media input path before handing it to ffmpeg/ffprobe: it must be a
@@ -741,6 +759,7 @@ module.exports = {
   terminateTrackedChildren,
   getHwnd,
   extractFileArg,
+  readOpenRequest,
   validateMediaInput,
   listVideoFiles,
   SUBTITLE_EXTS,

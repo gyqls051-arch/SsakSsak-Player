@@ -204,13 +204,16 @@ declare global {
     window: {
       toggleFullscreen: () => Promise<boolean>;
       isFullscreen: () => Promise<boolean>;
+      /** 제어판의 마우스 더블클릭 시간(ms). */
+      getDoubleClickTime: () => Promise<number>;
       setAlwaysOnTop: (flag: boolean) => Promise<boolean>;
       /** 창 단추와 창 바탕을 밝은 시작 화면 / 어두운 재생 화면에 맞춘다. */
       setTheme: (theme: 'light' | 'dark') => Promise<void>;
       onFullscreenChange: (handler: (value: boolean) => void) => () => void;
     };
     menu: {
-      showVideo: (ctx: { paused: boolean; canExtract: boolean }) => Promise<void>;
+      showVideo: (ctx: { paused: boolean; canExtract: boolean; encoding?: string }) => Promise<void>;
+      showSubtitle: (ctx: { encoding?: string }) => Promise<void>;
       onAction: (handler: (action: string) => void) => () => void;
     };
     markers: {
@@ -286,6 +289,8 @@ declare global {
       onExitAd: (handler: (info: ExitPrompt) => void) => () => void;
       rendererReady: () => Promise<void>;
       onOpenFile: (handler: (path: string) => void) => () => void;
+      /** 탐색기 등에서 넘어온 파일을 열지 못한 이유. */
+      onOpenFailure: (handler: (message: string) => void) => () => void;
     };
     files: {
       pathForFile: (file: File) => string | null;

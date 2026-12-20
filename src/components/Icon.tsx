@@ -36,6 +36,7 @@ const PATHS = {
   grid: 'M3 3h8v8H3ZM13 3h8v8h-8ZM3 13h8v8H3ZM13 13h8v8h-8Z',
   retry: 'M3 4v6h6M3 10a9 9 0 1 1 1 7',
   keyboard: 'M2 6h20v12H2ZM6 10h.1M10 10h.1M14 10h.1M18 10h.1M7 14h10',
+  subtitle: 'M3 5h18v14H3ZM7 10h4M7 14h10M13 10h4',
 } as const;
 
 const FILLED: ReadonlySet<string> = new Set(['play', 'pause', 'next', 'prev', 'playNext']);
