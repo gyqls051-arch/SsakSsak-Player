@@ -53,6 +53,21 @@ declare global {
     prefs: UpdatePrefs;
   }
 
+  interface UpdateActionResult {
+    ok: boolean;
+    version?: string;
+    code?: string;
+    message?: string;
+    fallback?: boolean;
+    canReinstall?: boolean;
+  }
+
+  interface UpdateOutcome {
+    kind: 'done' | 'unfinished';
+    version: string;
+    canReinstall?: boolean;
+  }
+
   interface UpdateAutoCheckResult {
     checked: boolean;
     result: UpdateDecision | null;
@@ -272,7 +287,7 @@ declare global {
       send: (request: { title?: string; detail?: string }) => Promise<'opened' | 'skipped' | 'copied' | 'failed'>;
     };
     updates: {
-      info: () => Promise<{ version: string; autoUpdate: boolean; prefs: UpdatePrefs }>;
+      info: () => Promise<{ version: string; autoUpdate: boolean; reinstall: { version: string; canReinstall: boolean } | null; prefs: UpdatePrefs }>;
       check: () => Promise<UpdateCheckResult>;
       autoCheck: () => Promise<UpdateAutoCheckResult>;
       setAutoCheck: (enabled: boolean) => Promise<UpdatePrefs>;
@@ -280,6 +295,11 @@ declare global {
       skipVersion: (version: string | null) => Promise<UpdatePrefs>;
       clearSuppression: () => Promise<UpdatePrefs>;
       openReleases: () => Promise<boolean>;
+      /** 앱 안 업데이트. 성공하면 앱이 곧 끝난다. fallback 이면 릴리스 페이지로 안내한다. */
+      updateNow: (expected?: string) => Promise<UpdateActionResult>;
+      reinstall: () => Promise<UpdateActionResult>;
+      onProgress: (handler: (payload: { percent: number; version: string }) => void) => () => void;
+      onOutcome: (handler: (outcome: UpdateOutcome) => void) => () => void;
     };
     app: {
       /** 세 응답 모두 지금 묻고 있는 promptId 일 때만 받아들여진다. */

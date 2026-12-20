@@ -130,6 +130,7 @@ export default function App() {
   const updateOpenRef = useRef(updateOpen);
   updateOpenRef.current = updateOpen;
   const [updateInitialCheck, setUpdateInitialCheck] = useState<UpdateCheckResult | null>(null);
+  const [updateDoneVersion, setUpdateDoneVersion] = useState<string | null>(null);
   /** switched: 종료를 누른 사이 작업이 시작돼 같은 자리에서 다시 묻는 경우. */
   const [exitPrompt, setExitPrompt] = useState<(ExitPrompt & { switched: boolean }) | null>(null);
   const dialogOpen = useDialogStore((s) => s.confirm !== null || s.failures.length > 0);
@@ -175,7 +176,19 @@ export default function App() {
   // ---- mpv status subscription ----
   useEffect(() => window.offcut.mpv.onStatus(setStatus), [setStatus]);
 
+  // 시작할 때 지난 업데이트의 결과: 끝냈으면 알려 주고, 못 끝냈으면 다시 설치하기를 바로 보인다.
+  useEffect(
+    () =>
+      window.offcut.updates.onOutcome((outcome) => {
+        setUpdateDoneVersion(outcome.kind === 'done' ? outcome.version : null);
+        setUpdateInitialCheck(null);
+        setUpdateOpen(true);
+      }),
+    [],
+  );
+
   const openUpdatesManually = useCallback(() => {
+    setUpdateDoneVersion(null);
     setUpdateInitialCheck(null);
     setUpdateOpen(true);
   }, []);
@@ -1401,7 +1414,7 @@ export default function App() {
           }}
         />
       )}
-      {updateOpen && <UpdateModal onClose={() => setUpdateOpen(false)} initialCheck={updateInitialCheck} />}
+      {updateOpen && <UpdateModal onClose={() => setUpdateOpen(false)} initialCheck={updateInitialCheck} doneVersion={updateDoneVersion} />}
       <CapturePreviewModal
         capture={previewCapture}
         onClose={() => setPreviewCapture(null)}

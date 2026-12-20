@@ -4,6 +4,8 @@
 export interface UpdateInfo {
   version: string;
   autoUpdate: boolean;
+  /** 지난 업데이트를 끝내지 못했을 때만 있다. */
+  reinstall?: { version: string; canReinstall: boolean } | null;
   prefs: UpdatePrefs;
 }
 

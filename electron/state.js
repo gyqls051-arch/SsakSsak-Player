@@ -60,6 +60,10 @@ module.exports = {
   activeExports: 0,
   /** 변환 · 내보내기를 시작할 때마다 늘어난다. 종료를 확인받은 뒤 새로 시작된 작업을 구분한다. */
   workId: 0,
+  /** 화면 저장(capture:now · capture:copyCurrent) 진행 개수. 업데이트 시작을 막는 데 쓴다. */
+  capturing: 0,
+  /** 앱 안 업데이트가 설치 프로그램을 띄우는 중. 켜지면 mpv 를 새로 만들지 않는다. */
+  updateInstalling: false,
   /** 서명된 설치본에서 자동 업데이트가 실제로 켜졌는지. */
   autoUpdateEnabled: false,
   /** App-level shutdown state shared by windows and lifecycle hooks. */
