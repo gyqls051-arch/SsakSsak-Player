@@ -340,7 +340,47 @@
   ${endif}
 !macroend
 
+; UAC 로 권한을 올려 실행한 설치 파일은 막는다(일반 권한에서 쓸 수 있는 HKCU 의 옛 제거기를 올라간 권한으로 돌리게 되므로).
+; 현재 토큰의 TokenElevationType(정보 종류 18): 1=UAC 꺼짐·기본 Administrator, 2=UAC 로 올라감, 3=일반 실행.
+; 2 일 때만 안내하고 EXIT_CODE 로 끝낸다. 값을 못 읽으면 관리자일 때만 막는다. 옛 제거기를 부르기 전(customInit)에 쓴다.
+!macro SSAK_BLOCK_UAC_ELEVATED EXIT_CODE
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $5 "0"
+  System::Call 'kernel32::GetCurrentProcess() p .r2'
+  System::Call 'advapi32::OpenProcessToken(p r2, i 8, *p .r3) i .r4'
+  ${If} $4 <> 0
+    System::Call 'advapi32::GetTokenInformation(p r3, i 18, *i .r5, i 4, *i .r4) i .r2'
+    ${If} $2 == 0
+      StrCpy $5 "0"
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r3)'
+  ${EndIf}
+  ${If} $5 == "0"
+  ${AndIf} ${UAC_IsAdmin}
+    StrCpy $5 "2"
+  ${EndIf}
+  !ifdef SSAK_ELEV_DEBUG_LOG
+    FileOpen $2 "$TEMP\ssak-elev-log.txt" a
+    FileWrite $2 "elevationType=$5$\r$\n"
+    FileClose $2
+  !endif
+  ${If} $5 == "2"
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "관리자 권한 없이 설치해 주세요. 설치 파일을 그냥 두 번 누르면 돼요." /SD IDOK
+    ${EndIf}
+    SetErrorLevel ${EXIT_CODE}
+    Quit
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+!macroend
 !macro customInit
+  !insertmacro SSAK_BLOCK_UAC_ELEVATED ${SSAK_EXIT_PER_MACHINE}
   # 예전에 "모든 사용자"로 설치한 싹싹플레이어(HKLM)가 있으면 새로 설치하지 않고 멈춘다.
   # 설정과 최근 파일은 설치 폴더 밖(%APPDATA%)에 있어 제거해도 남는다. 관리자 권한 실행 자체는 막지 않는다.
   ReadRegStr $0 HKLM "${UNINSTALL_REGISTRY_KEY}" UninstallString
