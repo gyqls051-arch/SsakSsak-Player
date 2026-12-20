@@ -444,6 +444,31 @@
   ClearErrors
 !macroend
 
+!macro SSAK_PRE_INSTALL_EXTRA_CHECK
+  Push $R8
+  Push $R9
+  !insertmacro ssakCheckLegacyOrigin "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakCheckLegacyOrigin "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
+  Pop $R9
+  Pop $R8
+!macroend
+
+!macro ssakCheckLegacyOrigin FILE
+  ${if} ${FileExists} "${FILE}"
+  ${andIfNot} ${FileExists} "${FILE}\*.*"
+    StrCpy $R9 ""
+    !insertmacro ssakReadProductName "${FILE}"
+    ${if} $R9 != "${SSAK_PRODUCT_NAME}"
+    ${andIf} $R9 != "${SSAK_LEGACY_PRODUCT_NAME}"
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND "예전 플레이어 파일의 출처를 확인하지 못해 설치를 멈췄습니다. 파일은 그대로 두었습니다. 지원 안내를 확인해 주세요." /SD IDOK
+      ${EndIf}
+      SetErrorLevel 87
+      Quit
+    ${endif}
+  ${endif}
+!macroend
+
 !macro customInstall
   !insertmacro ssakCleanLegacyVideoFile
 
