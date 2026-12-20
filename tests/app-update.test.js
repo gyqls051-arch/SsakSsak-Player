@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { busyReasonOf, createDeferredSpawn, BUSY_EXPORT, BUSY_CAPTURE } = require('../electron/app-update.js');
+const { busyReasonOf, createDeferredSpawn, assertNotUpdating, BUSY_EXPORT, BUSY_CAPTURE, UPDATING } = require('../electron/app-update.js');
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const freshState = (over = {}) => ({ currentJob: null, activeExports: 0, capturing: 0, updateInstalling: false, mpv: null, ...over });
@@ -18,6 +18,11 @@ test('구간 자르기·내보내기·화면 저장 중에는 이유 글을 돌�
   assert.equal(busyReasonOf(freshState({ capturing: 1 })), BUSY_CAPTURE);
   assert.match(BUSY_EXPORT, /구간/);
   assert.match(BUSY_CAPTURE, /화면/);
+});
+
+test('설치 프로그램을 띄우기 시작한 뒤에는 새 작업을 시작하지 않는다', () => {
+  assert.doesNotThrow(() => assertNotUpdating(freshState()));
+  assert.throws(() => assertNotUpdating(freshState({ updateInstalling: true })), (e) => e.message === UPDATING);
 });
 
 function harness(state, { disposeMs = 30, busyAfterDispose = null } = {}) {
@@ -109,6 +114,8 @@ test('연결 지점: 화면 저장은 센다, mpv 는 설치 중 새로 만들�
   assert.match(ipc, /secureHandle\('capture:now', \(_evt, opts\) => counted\(/);
   assert.match(ipc, /secureHandle\('capture:copyCurrent', \(\) => counted\(/);
   assert.match(ipc, /autoUpdate: updateFlow\.enabled\(\)/);
+  // 설치 프로그램을 띄운 뒤 앱이 닫히기까지의 틈: 내보내기·구간 자르기·화면 저장은 시작하지 않는다
+  assert.equal((ipc.match(/assertNotUpdating\(state\)/g) || []).length, 3);
   assert.match(read('electron/windows.js'), /if \(state\.updateInstalling\) throw/);
   const nsh = read('build/installer.nsh');
   assert.match(nsh, /FileWrite \$R9 "\$\{VERSION\}"/);

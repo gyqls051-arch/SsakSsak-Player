@@ -13,6 +13,12 @@ const { UpdateFlow } = require('./update-flow');
 
 const BUSY_EXPORT = '구간을 자르는 중에는 업데이트할 수 없어요. 끝난 뒤에 다시 눌러 주세요.';
 const BUSY_CAPTURE = '화면을 저장하는 중에는 업데이트할 수 없어요. 잠시 뒤에 다시 눌러 주세요.';
+/** 설치 프로그램을 띄운 뒤 앱이 닫히기까지의 짧은 틈에는 구간 자르기·화면 저장·재생을 시작하지 않는다. */
+const UPDATING = '업데이트를 마치는 중이라 지금은 시작할 수 없어요. 플레이어가 다시 켜지면 눌러 주세요.';
+
+function assertNotUpdating(state) {
+  if (state.updateInstalling) throw new Error(UPDATING);
+}
 
 /** 업데이트를 시작하면 안 되는 이유(없으면 null). 재생 중인 것은 이유가 아니다(화면이 물어본 뒤 진행). */
 function busyReasonOf(state) {
@@ -83,4 +89,4 @@ function createAppUpdate({ app, state, product, send, deps = {}, spawnImpl, exec
   });
 }
 
-module.exports = { createAppUpdate, createDeferredSpawn, busyReasonOf, BUSY_EXPORT, BUSY_CAPTURE };
+module.exports = { createAppUpdate, createDeferredSpawn, busyReasonOf, assertNotUpdating, BUSY_EXPORT, BUSY_CAPTURE, UPDATING };
