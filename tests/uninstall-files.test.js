@@ -106,7 +106,8 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 포�
   assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*ssakMatchShortcutTarget "\$\{LINK\}" "\$INSTDIR\\\$\{SSAK_LEGACY_EXE_NAME\}"[\s\S]*Delete "\$\{LINK\}"/);
   assert.match(nsh, /!macro customInstall[\s\S]*ssakRemoveLegacyShortcut "\$DESKTOP\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"[\s\S]*ssakRemoveLegacyShortcut "\$SMPROGRAMS\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"/);
   assert.match(nsh, /!macro customInstall[\s\S]*ssakRepointShortcut "\$DESKTOP\\\$\{SSAK_PRODUCT_NAME\}\.lnk" "\$INSTDIR\\\$\{SSAK_LEGACY_EXE_NAME\}"[\s\S]*ssakRepointShortcut "\$SMPROGRAMS\\\$\{SSAK_PRODUCT_NAME\}\.lnk"/);
-  assert.match(nsh, /!macro ssakDeleteOldExeIfOurs FILE[\s\S]*ssakReadProductName "\$\{FILE\}"[\s\S]*\$R9 == "\$\{SSAK_PRODUCT_NAME\}"[\s\S]*\$R9 == "\$\{SSAK_LEGACY_PRODUCT_NAME\}"[\s\S]*Delete "\$\{FILE\}"/);
+  assert.match(nsh, /!macro ssakDeleteOldExeIfOursImpl FILE STRICT[\s\S]*ssakReadProductName "\$\{FILE\}"[\s\S]*\$R9 == "\$\{SSAK_PRODUCT_NAME\}"[\s\S]*\$R9 == "\$\{SSAK_LEGACY_PRODUCT_NAME\}"[\s\S]*Delete "\$\{FILE\}"/);
+  assert.match(nsh, /!macro ssakDeleteOldExeIfOursStrict FILE\s+!insertmacro ssakDeleteOldExeIfOursImpl "\$\{FILE\}" "1"/);
   assert.match(nsh, /!define SSAK_LEGACY_EXE_NAME "싹싹김치 플레이어\.exe"/);
   assert.match(nsh, /!define SSAK_LEGACY_UNINSTALL_NAME "Uninstall 싹싹김치 플레이어\.exe"/);
   assert.match(nsh, /!insertmacro ssakCleanLegacyVideoFile/);
