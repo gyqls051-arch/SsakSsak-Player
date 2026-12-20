@@ -45,11 +45,11 @@ export function useDragDrop(
       if (!file) return;
       const path = window.offcut.files.pathForFile(file);
       if (!path) {
-        onError('파일 경로를 가져올 수 없습니다');
+        onError('파일 경로를 가져올 수 없어요');
         return;
       }
       if (!VIDEO_EXTS.test(path)) {
-        onError('지원하지 않는 파일 형식입니다');
+        onError('지원하지 않는 파일 형식이에요');
         return;
       }
       onFile(path);
