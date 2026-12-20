@@ -1,1 +1,12 @@
-{"product":"SsakSsakPlayer","repository":"gyqls051-arch/SsakSsak-Player","assetName":"SsakSsak-Player-Setup.exe","installMarker":"install-complete.txt","setupArgs":["/S","--updated","--force-run"],"publicKey":""}
+{
+  "product": "SsakSsakPlayer",
+  "repository": "gyqls051-arch/SsakSsak-Player",
+  "assetName": "SsakSsak-Player-Setup.exe",
+  "installMarker": "install-complete.txt",
+  "setupArgs": [
+    "/S",
+    "--updated",
+    "--force-run"
+  ],
+  "publicKey": "088399bfe7fe1aafb6be9a813b35cf29826c1bb4b7e72ed42910e5fdb89936f2"
+}

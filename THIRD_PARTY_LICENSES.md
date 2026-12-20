@@ -9,7 +9,7 @@
 > 싹싹김치 프리웨어 라이선스의 유료 판매 · 재배포 제한은 **앱 자체 코드에만** 적용되며, 이 두 구성 요소에는 적용되지 않습니다.
 > mpv 와 FFmpeg 는 각 라이선스가 허용하는 대로 (유료 배포를 포함해) 자유롭게 복제 · 수정 · 재배포할 수 있습니다.
 
-> **대응 소스**: 번들된 mpv · FFmpeg 의 소스 묶음(`ssak-player-0.3.1-source-*.tar`)은 설치 파일과 같은 릴리스에 있습니다.
+> **대응 소스**: 번들된 mpv · FFmpeg 의 소스 묶음(`ssak-player-0.3.1-source-*.tar`)은 동일한 바이너리를 번들한 [v0.3.1 릴리스](https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/v0.3.1)에 있습니다.
 > https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/v0.3.1
 
 ---

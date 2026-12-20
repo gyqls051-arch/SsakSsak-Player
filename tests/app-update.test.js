@@ -100,13 +100,13 @@ test('설치 프로그램을 못 띄우면 error 를 전하고 mpv 막이를 푼
   assert.equal(state.updateInstalling, false);
 });
 
-test('설정 파일: 이 앱의 값, 공개키는 비어 있어 지금처럼 릴리스 페이지를 연다', () => {
+test('공개 업데이트 설정에는 플레이어 전용 공개키와 설치 파일 정보가 있다', () => {
   const product = JSON.parse(read('electron/update-product.json'));
   assert.equal(product.product, 'SsakSsakPlayer');
   assert.equal(product.repository, 'gyqls051-arch/SsakSsak-Player');
   assert.equal(product.assetName, JSON.parse(read('package.json')).build.nsis.artifactName.replace('${ext}', 'exe'));
   assert.deepEqual(product.setupArgs, ['/S', '--updated', '--force-run']);
-  assert.equal(product.publicKey, '');
+  assert.match(product.publicKey, /^[a-f0-9]{64}$/);
 });
 
 test('연결 지점: 화면 저장은 센다, mpv 는 설치 중 새로 만들지 않는다, 설치 프로그램은 완료 표시를 남긴다', () => {
