@@ -28,7 +28,7 @@ function put(dir, names, text = 'app') {
 }
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기본 제거, 필요한 정리만 남긴다', () => {
+test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 포장 목록 제거, 필요한 정리만 남긴다', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const { build } = pkg;
   assert.equal(build.nsis.include, 'build/installer.nsh');
@@ -77,10 +77,28 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
     nsh,
     /!macro customHeader[\s\S]*!pragma warning disable 6029[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"[\s\S]*!pragma warning default 6029/,
   );
-  // 걷어 낸 조각: 파일 목록 include, 제거 목록, 넓게 프로세스를 끄는 실행 중 검사.
-  for (const gone of ['customRemoveFiles', 'customCheckAppRunning', 'ssakStashFile', 'ssakRejectReparse', 'SSAKSSAK_APP_FILES_NSH', 'FIND_PROCESS', 'KILL_PROCESS']) {
+  // 걷어 낸 조각: 넓게 프로세스를 끄는 실행 중 검사.
+  for (const gone of ['customCheckAppRunning', 'ssakStashFile', 'ssakRejectReparse', 'SSAKSSAK_APP_FILES_NSH', 'FIND_PROCESS', 'KILL_PROCESS']) {
     assert.equal(nsh.includes(gone), false, `${gone} 는 없어야 한다`);
   }
+  // 포장 목록 제거: 기존 설치가 있거나 설치 폴더에 내용이 있으면 옛 제거기를 부르기 전에 멈추고,
+  // 새 제거기는 해시가 맞는 포장 파일과 빈 포장 폴더, 자기 제거기 사본만 지운다.
+  const guard = fs.readFileSync(path.join(root, 'build', 'safe-install-guard.nsh'), 'utf8');
+  assert.ok(nsh.includes('!include "${__FILEDIR__}\\safe-install-guard.nsh"'));
+  assert.match(nsh, /!macro customInit[\s\S]*!insertmacro SSAK_CHECK_INSTALL_DESTINATION\s+!macroend/);
+  assert.match(guard, /ReadRegStr \$0 HKCU "\$\{UNINSTALL_REGISTRY_KEY\}" UninstallString/);
+  assert.match(guard, /SetErrorLevel 87\s+Quit/);
+  assert.match(guard, /!macro customRemoveFiles\s+!insertmacro SSAK_RUN_FILE_GUARD RemoveOwned/);
+  assert.match(guard, /!macro customRemoveFiles[\s\S]*!insertmacro SSAK_DELETE_OWN_UNINSTALLER/);
+  assert.ok(guard.includes('-ExecutionPolicy Bypass'));
+  assert.ok(guard.includes('${StdUtils.HashFile} $R8 "SHA2-256" "$EXEPATH"'));
+  const guardPs = fs.readFileSync(path.join(root, 'build', 'safe-installed-files.ps1'), 'utf8');
+  assert.ok(guardPs.includes('[System.IO.Directory]::Delete($directory, $false)'));
+  const hooksText = fs.readFileSync(path.join(root, 'scripts', 'build-hooks.js'), 'utf8');
+  assert.match(hooksText, /files\.push\(\{ path: 'install-complete\.txt', sha256: marker \}\)/);
+  assert.match(hooksText, /files\.push\(\{ path: 'uninstallerIcon\.ico', sha256: await digestFile\(INSTALLER_ICON\) \}\)/);
+  assert.match(hooksText, /process\.env\.SSAK_NSIS_OWNED_FILES = filename/);
+  assert.equal(nsh.includes('RMDir /r'), false, '설치 스크립트가 직접 재귀 삭제하지 않는다');
   // 남긴 정리: 옛 이름 바로가기·실행 파일, 파일 연결.
   assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*ssakMatchShortcutTarget "\$\{LINK\}" "\$INSTDIR\\\$\{SSAK_LEGACY_EXE_NAME\}"[\s\S]*Delete "\$\{LINK\}"/);
   assert.match(nsh, /!macro customInstall[\s\S]*ssakRemoveLegacyShortcut "\$DESKTOP\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"[\s\S]*ssakRemoveLegacyShortcut "\$SMPROGRAMS\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"/);
@@ -107,9 +125,10 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
   // 경로를 따옴표 없는 명령 문자열에 이어 붙여 실행하지 않는다.
   assert.doesNotMatch(nsh, /^\s*(Exec|ExecWait|ExecShell)\b/im);
 
-  // 전자 electron-builder 템플릿: 우리 매크로가 없으므로 기본 제거(RMDir /r)와 기본 실행 중 검사를 쓴다.
+  // electron-builder 템플릿: 우리 customRemoveFiles 가 있으면 기본 재귀 삭제(RMDir /r)를 건너뛴다.
   const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
   assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
+  assert.ok(nsh.includes('!macro customRemoveFiles') === false, 'customRemoveFiles 는 safe-install-guard.nsh 가 정의한다');
   const running = fs.readFileSync(path.join(BUILDER_INCLUDE, 'allowOnlyOneInstallerInstance.nsh'), 'utf8');
   assert.match(running, /!ifmacrodef customCheckAppRunning\s+!insertmacro customCheckAppRunning\s+!else\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!endif/);
 });
@@ -371,6 +390,85 @@ ${macro}
 `);
   run('customInstallmode');
   assert.throws(() => run('customInstallModeX'), /macro not seen/);
+});
+
+test('포장 목록과 설치 보호: 해시가 맞는 포장 파일만 지우고 사용자 파일·바뀐 파일·링크 대상은 남긴다', { skip: process.platform !== 'win32' && 'Windows 전용' }, async (t) => {
+  const { writeOwnedManifest } = require('../scripts/build-hooks.js');
+  const { createHash } = require('node:crypto');
+  const work = temp(t);
+  const appOutDir = path.join(work, 'app-out');
+  const installed = path.join(work, 'installed');
+  const outside = path.join(work, 'outside');
+  const packaged = {
+    '싹싹플레이어.exe': 'fake exe',
+    'resources/bin/mpv.exe': 'fake mpv',
+    'resources/bin/LICENSE.txt': 'license',
+    'resources/app.asar': 'asar bytes',
+    'LICENSE': 'app license',
+    'THIRD_PARTY_LICENSES.md': 'notices',
+  };
+  for (const [rel, content] of Object.entries(packaged)) {
+    put(appOutDir, [rel], content);
+    put(installed, [rel], content);
+  }
+  put(installed, ['resources/notes.txt'], 'user notes');
+  put(installed, ['my-video.mp4'], 'user video');
+  put(installed, ['resources/bin/mpv.exe'], 'user changed packaged file');
+  put(outside, ['target.dat'], 'outside data');
+  fs.symlinkSync(outside, path.join(installed, 'linked'), 'junction');
+
+  const previous = process.env.SSAK_NSIS_OWNED_FILES;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SSAK_NSIS_OWNED_FILES;
+    else process.env.SSAK_NSIS_OWNED_FILES = previous;
+  });
+  await writeOwnedManifest({ electronPlatformName: 'win32', appOutDir, packager: { appInfo: { version: '0.3.3' } } });
+  const manifest = process.env.SSAK_NSIS_OWNED_FILES;
+  assert.ok(manifest && fs.existsSync(manifest));
+  const records = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  const paths = records.map((entry) => entry.path);
+  for (const expected of ['싹싹플레이어.exe', 'resources/bin/mpv.exe', 'resources/app.asar', 'LICENSE', 'install-complete.txt', 'uninstallerIcon.ico']) {
+    assert.ok(paths.includes(expected), expected);
+  }
+  assert.equal(records.find((entry) => entry.path === 'install-complete.txt').sha256, createHash('sha256').update('0.3.3', 'ascii').digest('hex'));
+  assert.equal(records.find((entry) => entry.path === 'uninstallerIcon.ico').sha256, createHash('sha256').update(fs.readFileSync(path.join(root, 'resources/brand/app.ico'))).digest('hex'));
+
+  fs.writeFileSync(path.join(installed, 'install-complete.txt'), '0.3.3');
+  fs.copyFileSync(path.join(root, 'resources/brand/app.ico'), path.join(installed, 'uninstallerIcon.ico'));
+  const recordsWithJunction = [...records, { path: 'linked/target.dat', sha256: createHash('sha256').update('outside data').digest('hex') }];
+  const junctionManifest = path.join(work, 'junction-manifest.json');
+  fs.writeFileSync(junctionManifest, JSON.stringify(recordsWithJunction));
+
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const guardScript = path.join(root, 'build', 'safe-installed-files.ps1');
+  const runGuard = (mode, rootPath, manifestPath) => spawnSync(powershell, [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', guardScript, '-Mode', mode, ...(manifestPath ? ['-Manifest', manifestPath] : []),
+  ], { env: { ...process.env, SSAK_INSTALL_GUARD_ROOT: rootPath }, encoding: 'utf8', windowsHide: true });
+
+  const occupied = path.join(work, 'occupied');
+  put(occupied, ['user.txt'], 'user');
+  assert.equal(runGuard('CheckInstall', installed).status, 1);
+  assert.equal(runGuard('CheckInstall', occupied).status, 1);
+  const empty = path.join(work, 'empty');
+  fs.mkdirSync(empty);
+  assert.equal(runGuard('CheckInstall', empty).status, 0);
+  assert.equal(runGuard('CheckInstall', path.join(installed, 'linked')).status, 1);
+
+  const badManifest = path.join(work, 'bad.json');
+  fs.writeFileSync(badManifest, JSON.stringify([...recordsWithJunction, { path: '../outside/target.dat', sha256: records[0].sha256 }]));
+  assert.equal(runGuard('RemoveOwned', installed, badManifest).status, 1);
+  assert.ok(fs.existsSync(path.join(installed, 'LICENSE')));
+
+  assert.equal(runGuard('RemoveOwned', installed, junctionManifest).status, 0);
+  for (const rel of ['싹싹플레이어.exe', 'resources/app.asar', 'LICENSE', 'THIRD_PARTY_LICENSES.md', 'resources/bin/LICENSE.txt', 'install-complete.txt', 'uninstallerIcon.ico']) {
+    assert.equal(fs.existsSync(path.join(installed, rel)), false, rel);
+  }
+  assert.equal(fs.readFileSync(path.join(installed, 'resources/notes.txt'), 'utf8'), 'user notes');
+  assert.equal(fs.readFileSync(path.join(installed, 'my-video.mp4'), 'utf8'), 'user video');
+  assert.equal(fs.readFileSync(path.join(installed, 'resources/bin/mpv.exe'), 'utf8'), 'user changed packaged file');
+  assert.equal(fs.readFileSync(path.join(outside, 'target.dat'), 'utf8'), 'outside data');
+  assert.ok(fs.existsSync(path.join(installed, 'resources')));
 });
 
 test('빌드 기록: 이번 빌드가 설치 파일을 만들었을 때만 쓴다', async (t) => {

@@ -1,9 +1,10 @@
 # 싹싹플레이어 파일 연결, 옛 이름 정리, 설치 범위 고정.
-# 설치 · 제거는 electron-builder 기본 동작(RMDir /r $INSTDIR)을 그대로 쓴다.
+# 설치 · 제거는 포장 목록(safe-install-guard.nsh)으로 확인한 파일만 지운다.
 # 파일 연결: electron-builder 의 fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다.
 # 앱 전용 ProgID(Ssgkimchi.SsakPlayer.<ext>)만 만들고 각 확장자의 OpenWithProgids 에만 등록한다.
 
 !include LogicLib.nsh
+!include "${__FILEDIR__}\safe-install-guard.nsh"
 
 # 영상 확장자 목록은 electron/media-extensions.json 에서 만든다 (scripts/nsis-video-extensions.js).
 !include "${__FILEDIR__}\video-extensions.nsh"
@@ -425,6 +426,7 @@
     Quit
   ${EndIf}
   ClearErrors
+  !insertmacro SSAK_CHECK_INSTALL_DESTINATION
 !macroend
 
 !macro customInstall
