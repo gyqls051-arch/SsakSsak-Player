@@ -85,7 +85,9 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 포�
   // 새 제거기는 해시가 맞는 포장 파일과 빈 포장 폴더, 자기 제거기 사본만 지운다.
   const guard = fs.readFileSync(path.join(root, 'build', 'safe-install-guard.nsh'), 'utf8');
   assert.ok(nsh.includes('!include "${__FILEDIR__}\\safe-install-guard.nsh"'));
-  assert.match(nsh, /!macro customInit[\s\S]*!insertmacro SSAK_PREPARE_INSTALL\s+!macroend/);
+  const customInit = nsh.match(/!macro customInit[\s\S]*?!macroend/)[0];
+  assert.equal(customInit.includes('SSAK_PREPARE_INSTALL'), false, '전환 준비는 설치 확정 전 .onInit 에서 하지 않는다');
+  assert.match(guard, /!macro customCheckAppRunning\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!ifndef BUILD_UNINSTALLER\s+!insertmacro SSAK_PREPARE_INSTALL/);
   assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro SSAK_FINISH_TRANSITION/);
   assert.match(guard, /ReadRegStr \$0 HKCU "\$\{UNINSTALL_REGISTRY_KEY\}" UninstallString/);
   assert.match(guard, /SetErrorLevel 87\s+Quit/);
