@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayerStore } from './store/playerStore';
-import { useSettingsStore } from './store/settingsStore';
+import {
+  SUBTITLE_CODEPAGE,
+  SUBTITLE_ENCODING_LABEL,
+  useSettingsStore,
+  type SubtitleEncoding,
+} from './store/settingsStore';
 import { neighborOf, usePlaylistStore } from './store/playlistStore';
 import { useNotesStore, type Note } from './store/notesStore';
 import type { NoteExportFormat } from './components/NotesTab';
@@ -33,6 +38,7 @@ import { useFullscreenSync } from './hooks/useFullscreenSync';
 import { useDragDrop } from './hooks/useDragDrop';
 import { usePlaylistSync } from './hooks/usePlaylistSync';
 import { evalRate, formatTime, formatTimeForFilename } from './utils/format';
+import { openFolderList } from './utils/folderOpen';
 import { fitsMedia, savePosition, lookupPosition, removePosition } from './utils/resumeStore';
 import { reconcileRecords } from './utils/relink';
 import {
@@ -478,19 +484,17 @@ export default function App() {
         setNotice({ kind: 'info', text: '이 폴더에 재생 가능한 영상이 없습니다' });
         return;
       }
-      // 영상이 실제로 열린 뒤에 목록을 바꾼다. 첫 파일이 손상됐으면 다음 파일로 시도한다.
-      let failure: unknown = null;
-      for (const file of r.files.slice(0, FOLDER_OPEN_TRIES)) {
-        try {
-          if (!(await openTarget(file, requestId))) return;
-          usePlaylistStore.getState().setPlaylist(r.folder, r.files);
-          return;
-        } catch (e) {
-          if (requestId !== openRequestRef.current) return;
-          failure ??= e;
-        }
-      }
-      showFailure('폴더의 영상을 열지 못했어요', failure);
+      // 첫 파일이 손상돼도 목록은 먼저 저장한다. 앞의 몇 개만 자동으로 열어 보고,
+      // 모두 실패해도 목록은 남겨 두어 정상 영상을 직접 고를 수 있게 한다.
+      const result = await openFolderList({
+        folder: r.folder,
+        files: r.files,
+        tries: FOLDER_OPEN_TRIES,
+        save: (folder, files) => usePlaylistStore.getState().setPlaylist(folder, files),
+        open: (file) => openTarget(file, requestId),
+      });
+      if (result.cancelled || requestId !== openRequestRef.current) return;
+      if (!result.opened) showFailure('폴더의 영상을 열지 못했어요', result.failure);
     } catch (e) {
       if (requestId === openRequestRef.current) showFailure('폴더를 열지 못했어요', e);
     }
@@ -577,6 +581,33 @@ export default function App() {
         });
       } catch (e) {
         showFailure('싱크를 조절하지 못했어요', e);
+      }
+    },
+    [showTransient],
+  );
+
+  const handleLoadSubtitle = useCallback(() => {
+    window.offcut
+      .openSubtitle({ secret: useSettingsStore.getState().secret })
+      .then((p) => (p ? window.offcut.mpv.command('addSub', p) : undefined))
+      .catch((e) => showFailure('자막을 열지 못했어요', e));
+  }, []);
+
+  // 자막 글자가 깨질 때 자동/UTF-8/CP949 를 고른다. 고르면 지금 자막을 다시 읽는다.
+  const handleSubtitleEncoding = useCallback(
+    async (encoding: SubtitleEncoding) => {
+      useSettingsStore.getState().setSubtitleEncoding(encoding);
+      const label = SUBTITLE_ENCODING_LABEL[encoding];
+      if (!usePlayerStore.getState().filename) {
+        showTransient({ kind: 'info', text: `자막 글자 인코딩: ${label}` });
+        return;
+      }
+      try {
+        await window.offcut.mpv.setProperty('sub-codepage', SUBTITLE_CODEPAGE[encoding]);
+        await window.offcut.mpv.command('reloadSubs');
+        showTransient({ kind: 'info', text: `자막 글자 인코딩: ${label}` });
+      } catch (e) {
+        showFailure('자막 인코딩을 바꾸지 못했어요', e);
       }
     },
     [showTransient],
@@ -902,24 +933,44 @@ export default function App() {
       if (overlayOpenRef.current) pendingOpen.current = p;
       else void performOpen(p);
     });
+    const offFailure = window.offcut.app.onOpenFailure((message) => {
+      showFailure('영상을 열지 못했어요', message);
+    });
     // 구독 등록 후 준비 신고 → main이 대기 중이던 argv 파일을 흘려보낸다.
     window.offcut.app.rendererReady();
-    return off;
+    return () => {
+      off();
+      offFailure();
+    };
   }, [performOpen]);
 
   // ---- Video click interactions ----
   // The mpv child window is click-through (setIgnoreMouseEvents), so these fire
-  // on the React video div beneath it. Single click toggles pause; a 200ms
-  // delay lets a double-click (→ fullscreen) cancel the pending pause toggle so
-  // the picture doesn't flicker.
+  // on the React video div beneath it. Single click toggles pause; a delay as
+  // long as Windows' own double-click time lets a double-click (→ fullscreen)
+  // cancel the pending pause toggle so the picture doesn't flicker.
   const clickTimer = useRef<number | null>(null);
+  const doubleClickMs = useRef(500);
+
+  useEffect(() => {
+    let alive = true;
+    window.offcut.window
+      .getDoubleClickTime()
+      .then((ms) => {
+        if (alive && Number.isFinite(ms)) doubleClickMs.current = Math.max(100, Math.min(5000, ms));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleVideoClick = useCallback(() => {
     if (clickTimer.current !== null) return;
     clickTimer.current = window.setTimeout(() => {
       clickTimer.current = null;
       window.offcut.mpv.command('togglePause');
-    }, 200);
+    }, doubleClickMs.current);
   }, []);
 
   const handleVideoDoubleClick = useCallback(() => {
@@ -936,6 +987,7 @@ export default function App() {
     window.offcut.menu.showVideo({
       paused: s.paused,
       canExtract: s.inPoint !== null && s.outPoint !== null && s.outPoint > s.inPoint,
+      encoding: useSettingsStore.getState().subtitleEncoding,
     });
   }, []);
 
@@ -955,10 +1007,11 @@ export default function App() {
         return;
       }
       if (action === 'loadSub') {
-        window.offcut
-          .openSubtitle({ secret: useSettingsStore.getState().secret })
-          .then((p) => (p ? window.offcut.mpv.command('addSub', p) : undefined))
-          .catch((e) => showFailure('자막을 열지 못했어요', e));
+        handleLoadSubtitle();
+        return;
+      }
+      if (action.startsWith('subcodepage:')) {
+        void handleSubtitleEncoding(action.slice(12) as SubtitleEncoding);
         return;
       }
       if (action.startsWith('subdelay:')) {
@@ -1049,6 +1102,8 @@ export default function App() {
     handleExtractClip,
     handleExportClip,
     handleExportGif,
+    handleLoadSubtitle,
+    handleSubtitleEncoding,
     performOpen,
     adjustDelay,
   ]);

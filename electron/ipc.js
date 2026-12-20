@@ -23,6 +23,9 @@ const {
   snoozeUpdateAlerts,
 } = require('./update-prefs.js');
 const { compareMedia, mediaIdentity } = require('./media-identity.js');
+const { getDoubleClickTime } = require('./system-prefs.js');
+const { video: VIDEO_EXTS } = require('./media-extensions.json');
+const SUBTITLE_ENCODINGS = require('./subtitle-encodings.json');
 const {
   resolveBinary,
   getCaptureDir,
@@ -369,7 +372,7 @@ function registerIpc() {
       filters: [
         {
           name: 'Video',
-          extensions: ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', '3gp', 'ogv'],
+          extensions: VIDEO_EXTS,
         },
         { name: 'All Files', extensions: ['*'] },
       ],
@@ -536,6 +539,15 @@ function registerIpc() {
         })),
         { type: 'separator' },
         { label: '자막 파일 불러오기…', click: () => send('loadSub') },
+        {
+          label: '글자 인코딩',
+          submenu: SUBTITLE_ENCODINGS.map((e) => ({
+            label: e.label,
+            type: 'checkbox',
+            checked: e.id === c.encoding,
+            click: () => send('subcodepage:' + e.id),
+          })),
+        },
       ],
     });
     trackItems.push({
@@ -611,6 +623,29 @@ function registerIpc() {
     Menu.buildFromTemplate(template).popup({ window: state.mainWindow });
   });
 
+  // 재생 막대의 자막 단추. 우클릭 메뉴와 같은 동작을 네이티브 메뉴로 보여 준다.
+  secureHandle('window:showSubtitleMenu', async (_evt, ctx) => {
+    if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
+    const c = ctx || {};
+    const send = (action) => {
+      if (state.mainWindow && !state.mainWindow.isDestroyed()) {
+        state.mainWindow.webContents.send('menu:action', action);
+      }
+    };
+    const template = [
+      { label: '자막 파일 불러오기…', click: () => send('loadSub') },
+      { type: 'separator' },
+      { label: '글자가 깨질 때 인코딩', enabled: false },
+      ...SUBTITLE_ENCODINGS.map((e) => ({
+        label: e.label,
+        type: 'checkbox',
+        checked: e.id === c.encoding,
+        click: () => send('subcodepage:' + e.id),
+      })),
+    ];
+    Menu.buildFromTemplate(template).popup({ window: state.mainWindow });
+  });
+
   secureHandle('window:toggleFullscreen', () => {
     if (!state.mainWindow) return false;
     const next = !state.mainWindow.isFullScreen();
@@ -618,6 +653,7 @@ function registerIpc() {
     return next;
   });
   secureHandle('window:isFullscreen', () => !!state.mainWindow?.isFullScreen());
+  secureHandle('window:getDoubleClickTime', () => getDoubleClickTime());
 
   secureHandle('window:setTheme', (_evt, theme) => applyChrome(theme));
 
@@ -1124,8 +1160,10 @@ function registerIpc() {
   secureHandle('app:rendererReady', () => {
     state.rendererReady = true;
     if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
-    const pending = state.pendingOpenPaths.splice(0);
-    for (const pendingPath of pending) {
+    for (const failure of state.pendingOpenFailures.splice(0)) {
+      state.mainWindow.webContents.send('app:open-failure', failure);
+    }
+    for (const pendingPath of state.pendingOpenPaths.splice(0)) {
       state.mainWindow.webContents.send('app:open-file', pendingPath);
     }
   });

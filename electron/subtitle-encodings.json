@@ -1,0 +1,5 @@
+[
+  { "id": "auto", "label": "자동", "codepage": "auto" },
+  { "id": "utf-8", "label": "UTF-8", "codepage": "+utf-8" },
+  { "id": "cp949", "label": "한글(CP949)", "codepage": "+cp949" }
+]

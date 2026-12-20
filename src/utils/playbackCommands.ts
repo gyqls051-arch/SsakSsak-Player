@@ -1,5 +1,5 @@
 import { usePlayerStore } from '../store/playerStore';
-import { useSettingsStore } from '../store/settingsStore';
+import { SUBTITLE_CODEPAGE, useSettingsStore } from '../store/settingsStore';
 
 export function clampVolume(value: number): number {
   return Math.max(0, Math.min(150, Number.isFinite(value) ? value : 100));
@@ -39,5 +39,6 @@ export async function applyPlaybackPrefs(): Promise<void> {
     window.offcut.mpv.setProperty('volume', prefs.volume),
     window.offcut.mpv.setProperty('speed', prefs.speed),
     window.offcut.mpv.setProperty('mute', prefs.muted),
+    window.offcut.mpv.setProperty('sub-codepage', SUBTITLE_CODEPAGE[prefs.subtitleEncoding]),
   ]);
 }

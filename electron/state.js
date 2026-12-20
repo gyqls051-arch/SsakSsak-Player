@@ -29,6 +29,8 @@ module.exports = {
   exitConfirmed: false,
   /** File paths passed via argv/second-instance before the current renderer is ready. */
   pendingOpenPaths: [],
+  /** 탐색기 등에서 넘어온 파일을 열지 못한 이유. 렌더러 준비 뒤 안내 창으로 보여 준다. */
+  pendingOpenFailures: [],
   /** True once the current navigation signalled app:rendererReady. */
   rendererReady: false,
   /** Incremented whenever the main frame starts a new navigation. */

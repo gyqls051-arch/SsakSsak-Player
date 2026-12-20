@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('offcut', {
   window: {
     toggleFullscreen: () => ipcRenderer.invoke('window:toggleFullscreen'),
     isFullscreen: () => ipcRenderer.invoke('window:isFullscreen'),
+    getDoubleClickTime: () => ipcRenderer.invoke('window:getDoubleClickTime'),
     setAlwaysOnTop: (flag) => ipcRenderer.invoke('window:setAlwaysOnTop', flag),
     setTheme: (theme) => ipcRenderer.invoke('window:setTheme', theme),
     onFullscreenChange: (handler) => {
@@ -64,6 +65,7 @@ contextBridge.exposeInMainWorld('offcut', {
   },
   menu: {
     showVideo: (ctx) => ipcRenderer.invoke('window:showVideoMenu', ctx),
+    showSubtitle: (ctx) => ipcRenderer.invoke('window:showSubtitleMenu', ctx),
     onAction: (handler) => {
       const listener = (_e, action) => handler(action);
       ipcRenderer.on('menu:action', listener);
@@ -118,6 +120,11 @@ contextBridge.exposeInMainWorld('offcut', {
       const listener = (_e, p) => handler(p);
       ipcRenderer.on('app:open-file', listener);
       return () => ipcRenderer.removeListener('app:open-file', listener);
+    },
+    onOpenFailure: (handler) => {
+      const listener = (_e, message) => handler(message);
+      ipcRenderer.on('app:open-failure', listener);
+      return () => ipcRenderer.removeListener('app:open-failure', listener);
     },
   },
   files: {

@@ -155,6 +155,16 @@ test('저장 실패: 화면의 메모를 잃지 않고 알리며, 다시 시도�
   assert.deepEqual(app.useStorageStore.getState().failed, {});
 });
 
+test('자막 인코딩: 고른 값을 저장해 다시 불러오고, 잘못된 값은 자동으로 돌린다', () => {
+  const app = boot();
+  assert.equal(app.useSettingsStore.getState().subtitleEncoding, 'auto');
+  app.useSettingsStore.getState().setSubtitleEncoding('cp949');
+  const again = boot(Object.fromEntries(app.data));
+  assert.equal(again.useSettingsStore.getState().subtitleEncoding, 'cp949');
+  again.useSettingsStore.getState().setSubtitleEncoding('bogus');
+  assert.equal(again.useSettingsStore.getState().subtitleEncoding, 'auto');
+});
+
 test('이어보기: 같은 경로에 다른 영상이 놓이면 이전 위치로 가지 않는다', () => {
   const app = boot();
   const first = { path: 'D:\\a.mp4', videoId: 'v1', stamp: 1 };

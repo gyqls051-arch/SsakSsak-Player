@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import subtitleEncodingOptions from '../../electron/subtitle-encodings.json';
 
 const SECRET_KEY = 'offcut.player.secret';
 const CAPFMT_KEY = 'offcut.player.captureFormat';
@@ -6,8 +7,20 @@ const PLAYMODE_KEY = 'offcut.player.playMode';
 const VOLUME_KEY = 'offcut.player.volume';
 const SPEED_KEY = 'offcut.player.speed';
 const MUTED_KEY = 'offcut.player.muted';
+const SUBTITLE_ENCODING_KEY = 'offcut.player.subtitleEncoding';
 
 export type CaptureFormat = 'png' | 'jpg';
+
+/** 자막 글자 인코딩. 자동 감지가 틀리면 직접 고른다. 목록은 electron/subtitle-encodings.json 한 곳에 둔다. */
+export type SubtitleEncoding = 'auto' | 'utf-8' | 'cp949';
+export const SUBTITLE_ENCODINGS = subtitleEncodingOptions.map((o) => o.id as SubtitleEncoding);
+export const SUBTITLE_ENCODING_LABEL = Object.fromEntries(
+  subtitleEncodingOptions.map((o) => [o.id, o.label]),
+) as Record<SubtitleEncoding, string>;
+/** mpv --sub-codepage 값. 직접 고른 인코딩은 + 로 강제한다. */
+export const SUBTITLE_CODEPAGE = Object.fromEntries(
+  subtitleEncodingOptions.map((o) => [o.id, o.codepage]),
+) as Record<SubtitleEncoding, string>;
 
 /** 재생 종료 시 동작: 정지 / 다음 파일 / 전체 반복 / 한 파일 반복 */
 export type PlayMode = 'none' | 'next' | 'loop-all' | 'loop-one';
@@ -41,6 +54,15 @@ function loadPlayMode(): PlayMode {
     return v && PLAY_MODES.includes(v) ? v : 'next';
   } catch {
     return 'next';
+  }
+}
+
+function loadSubtitleEncoding(): SubtitleEncoding {
+  try {
+    const v = localStorage.getItem(SUBTITLE_ENCODING_KEY) as SubtitleEncoding | null;
+    return v && SUBTITLE_ENCODINGS.includes(v) ? v : 'auto';
+  } catch {
+    return 'auto';
   }
 }
 
@@ -91,6 +113,8 @@ interface SettingsState {
   setVolume: (v: number) => void;
   setSpeed: (v: number) => void;
   setMuted: (v: boolean) => void;
+  subtitleEncoding: SubtitleEncoding;
+  setSubtitleEncoding: (e: SubtitleEncoding) => void;
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -138,5 +162,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set(() => {
       persist(MUTED_KEY, v ? '1' : '0');
       return { muted: !!v };
+    }),
+  subtitleEncoding: loadSubtitleEncoding(),
+  setSubtitleEncoding: (e) =>
+    set(() => {
+      const next = SUBTITLE_ENCODINGS.includes(e) ? e : 'auto';
+      persist(SUBTITLE_ENCODING_KEY, next);
+      return { subtitleEncoding: next };
     }),
 }));

@@ -38,7 +38,9 @@ test('외부 링크: 화면이 여는 주소는 모두 허용 목록에 있다',
 test('광고: 이미지와 별개로 AD 표시가 항상 보이고, 관계를 암시하는 말을 쓰지 않는다', () => {
   const banner = read('src/components/PromoBanner.tsx');
   assert.match(banner, /<span[^>]*absolute[^>]*>\s*AD\s*<\/span>/);
-  assert.match(read('src/components/ExitAdModal.tsx'), /<PromoBanner /);
+  const exitAd = read('src/components/ExitAdModal.tsx');
+  // 일반 종료에는 광고가 있고, 내보내기 중 종료 확인에는 작업 손실 안내가 먼저 보이도록 광고를 뺀다.
+  assert.match(exitAd, /\{!working && \(\s*<PromoBanner /);
   const banned = String.fromCharCode(0xc790, 0xb9e4); // 저장소에 그 낱말 자체를 남기지 않는다
   for (const name of ['src/components/PromoBanner.tsx', 'src/components/ExitAdModal.tsx', 'src/data/promos.ts']) {
     assert.ok(!read(name).includes(banned), name);
@@ -143,6 +145,42 @@ test('버전: package · lock · README · 변경 이력 · 설치된 라이브�
     const installed = lock.packages[`node_modules/${name}`].version;
     assert.ok(notice.includes(`\`${name} ${installed}\``), `${name} ${installed}`);
   }
+});
+
+test('보안 의존성: Electron 은 45.8.2 이상 45 계열이고 package · lock · 고지가 같다', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json'));
+  const range = pkg.devDependencies.electron;
+  const installed = lock.packages['node_modules/electron'].version;
+  assert.equal(lock.packages[''].devDependencies.electron, range);
+  assert.equal(installed, '45.8.2');
+  const [major, minor, patch] = installed.split('.').map(Number);
+  assert.equal(major, 45);
+  assert.ok(minor > 8 || (minor === 8 && patch >= 2), installed);
+  assert.ok(range.startsWith('^45.'), range);
+  assert.ok(lock.packages['node_modules/electron'].resolved.endsWith(`electron-${installed}.tgz`));
+  assert.ok(read('THIRD_PARTY_LICENSES.md').includes(`\`electron ${installed}\``));
+});
+
+test('확장자: 영상 목록은 한 곳에서 관리하고 3GP · OGV 도 파일 연결에 들어간다', () => {
+  const exts = JSON.parse(read('electron/media-extensions.json')).video;
+  for (const ext of ['mp4', 'mkv', '3gp', 'ogv']) assert.ok(exts.includes(ext), ext);
+  const { renderVideoExtensionsNsh } = require('../scripts/nsis-video-extensions.js');
+  const nsh = renderVideoExtensionsNsh();
+  for (const ext of exts) {
+    assert.ok(nsh.includes(`!insertmacro ssakRegisterOpenWith "${ext}"`), `register ${ext}`);
+    assert.ok(nsh.includes(`!insertmacro ssakUnregisterOpenWith "${ext}"`), `unregister ${ext}`);
+    assert.ok(nsh.includes(`!insertmacro ssakCleanLegacyExt "${ext}"`), `clean ${ext}`);
+  }
+  const installer = read('build/installer.nsh');
+  assert.ok(installer.includes('!include "$%SSAKSSAK_VIDEO_EXTS_NSH%"'));
+  assert.ok(installer.includes('!insertmacro ssakRegisterVideoExtensions'));
+  assert.ok(installer.includes('!insertmacro ssakUnregisterVideoExtensions'));
+  assert.ok(installer.includes('!insertmacro ssakCleanLegacyVideoExtensions'));
+  assert.doesNotMatch(installer, /ssakRegisterOpenWith "mp4"/, 'installer.nsh 에 확장자를 직접 나열하지 않는다');
+  assert.doesNotMatch(read('src/hooks/useDragDrop.ts'), /mp4\|mkv/, '드롭 목록을 따로 적지 않는다');
+  assert.doesNotMatch(read('electron/ipc.js'), /extensions: \['mp4'/, '열기 창 목록을 따로 적지 않는다');
+  assert.match(read('electron/utils.js'), /media-extensions\.json/);
 });
 
 test('릴리스 자산: 버전 · 해시가 모두 맞을 때만 통과한다', () => {

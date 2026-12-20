@@ -91,6 +91,7 @@ export default function ControlBar({
   } = usePlayerStore();
   const playMode = useSettingsStore((s) => s.playMode);
   const cyclePlayMode = useSettingsStore((s) => s.cyclePlayMode);
+  const subtitleEncoding = useSettingsStore((s) => s.subtitleEncoding);
   const allCaptures = useCaptureStore((s) => s.captures);
   const media = useCurrentMedia();
   // Only this video's captures appear as seekbar markers.
@@ -561,6 +562,16 @@ export default function ControlBar({
         </div>
 
         <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => void window.offcut.menu.showSubtitle({ encoding: subtitleEncoding })}
+            disabled={disabled}
+            className="icon-btn"
+            title="자막 — 파일 불러오기 · 글자가 깨질 때 인코딩 고르기"
+            aria-label="자막"
+            aria-haspopup="menu"
+          >
+            <Icon name="subtitle" />
+          </button>
           <button
             onClick={onCapture}
             disabled={disabled}

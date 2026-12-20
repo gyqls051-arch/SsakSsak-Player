@@ -87,7 +87,7 @@ LGPL 빌드에는 libx264(GPL)가 없으므로, 트랜스코드·클립보내기
 
 - **라이선스**: MIT (Electron 자체), 단 번들된 Chromium은 BSD-3-Clause, V8은 BSD-3-Clause, Node.js는 MIT
 - **출처**: https://www.electronjs.org/
-- **버전**: `electron 45.7.0`
+- **버전**: `electron 45.8.2`
 
 ---
 

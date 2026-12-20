@@ -8,6 +8,13 @@
 # 목록이 없으면 아래 !include 가 실패해 설치본 자체가 만들어지지 않는다.
 
 !include "$%SSAKSSAK_APP_FILES_NSH%"
+# 영상 확장자 목록은 electron/media-extensions.json 에서 만든다 (scripts/nsis-video-extensions.js).
+!include "$%SSAKSSAK_VIDEO_EXTS_NSH%"
+# electron-builder 본 빌드에서만 기본 실행 중 검사(_CHECK_APP_RUNNING)에 필요한 함수를 포함한다.
+# installer.nsh 만 따로 컴파일하는 시험 스크립트에는 쓰지 않는 함수라 넣지 않는다.
+!ifdef PRODUCT_FILENAME
+  !include "getProcessInfo.nsh"
+!endif
 
 # 화면 이름은 싹싹플레이어로 바뀌었지만 0.3.1 까지는 실행 파일과 바로가기 · 설치 화면이
 # 옛 이름(싹싹김치 플레이어)이었다. 덮어 설치할 때 옛 실행 파일 · 옛 바로가기 · 옛 파일 연결만
@@ -49,6 +56,53 @@
       DetailPrint "Linked folder, aborting: $0"
       MessageBox MB_OK|MB_ICONSTOP "다른 폴더로 연결된 폴더(정션 · 링크)가 있어 아무것도 지우지 않고 멈췄습니다. 연결을 직접 확인해 정리한 뒤 다시 실행하세요.$\r$\n$\r$\n$0" /SD IDOK
       Abort `Linked folder: "$0".`
+    ${endif}
+  ${endif}
+!macroend
+
+# 기본 실행 중 검사(_CHECK_APP_RUNNING)는 새 실행 파일 이름(싹싹플레이어.exe)만 본다.
+# 이름이 바뀌기 전 버전(싹싹김치 플레이어.exe)이 이 설치 폴더에서 재생 중이면 덮어 설치가
+# 그 파일을 못 지우고 남기므로, 같은 흐름으로 확인 → 닫기 → 기다리기를 한 번 더 한다.
+!macro customCheckAppRunning
+  Var /GLOBAL pid
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  !insertmacro _CHECK_APP_RUNNING
+
+  ${if} ${FileExists} "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+    !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
+    ${if} $R0 == 0
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "이전 버전(싹싹김치 플레이어)이 실행 중입니다.$\r$\n확인을 누르면 닫고 설치합니다.$\r$\n닫히지 않으면 직접 닫아 주세요." /SD IDOK IDOK ssakLegacyStop
+      Quit
+
+      ssakLegacyStop:
+      DetailPrint "$(appClosing)"
+      !insertmacro KILL_PROCESS "${SSAK_LEGACY_EXE_NAME}" 0
+      Sleep 300
+      StrCpy $R1 0
+
+      ssakLegacyLoop:
+        IntOp $R1 $R1 + 1
+        !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
+        ${if} $R0 == 0
+          Sleep 1000
+          !insertmacro KILL_PROCESS "${SSAK_LEGACY_EXE_NAME}" 1
+          !insertmacro FIND_PROCESS "${SSAK_LEGACY_EXE_NAME}" $R0
+          ${if} $R0 == 0
+            DetailPrint `Waiting for "${SSAK_LEGACY_EXE_NAME}" to close.`
+            Sleep 2000
+          ${else}
+            Goto ssakLegacyNotRunning
+          ${endif}
+        ${else}
+          Goto ssakLegacyNotRunning
+        ${endif}
+        ${if} $R1 > 1
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "이전 버전(싹싹김치 플레이어)을 닫지 못했습니다.$\r$\n직접 닫은 뒤 다시 시도를 눌러 주세요." /SD IDCANCEL IDRETRY ssakLegacyLoop
+          Quit
+        ${else}
+          Goto ssakLegacyLoop
+        ${endif}
+      ssakLegacyNotRunning:
     ${endif}
   ${endif}
 !macroend
@@ -162,19 +216,7 @@
     !insertmacro ssakCommandPointsToApp
     ${if} $R0 == ""
     ${orIf} $R9 == "1"
-      !insertmacro ssakCleanLegacyExt "mp4"
-      !insertmacro ssakCleanLegacyExt "mkv"
-      !insertmacro ssakCleanLegacyExt "mov"
-      !insertmacro ssakCleanLegacyExt "avi"
-      !insertmacro ssakCleanLegacyExt "webm"
-      !insertmacro ssakCleanLegacyExt "m4v"
-      !insertmacro ssakCleanLegacyExt "wmv"
-      !insertmacro ssakCleanLegacyExt "flv"
-      !insertmacro ssakCleanLegacyExt "ts"
-      !insertmacro ssakCleanLegacyExt "mts"
-      !insertmacro ssakCleanLegacyExt "m2ts"
-      !insertmacro ssakCleanLegacyExt "mpg"
-      !insertmacro ssakCleanLegacyExt "mpeg"
+      !insertmacro ssakCleanLegacyVideoExtensions
     ${endif}
     ${if} $R9 == "1"
       DeleteRegKey SHELL_CONTEXT "Software\Classes\Video File"
@@ -424,19 +466,7 @@
 !macro customInstall
   !insertmacro ssakCleanMarkedLegacyVideoFile
 
-  !insertmacro ssakRegisterOpenWith "mp4"
-  !insertmacro ssakRegisterOpenWith "mkv"
-  !insertmacro ssakRegisterOpenWith "mov"
-  !insertmacro ssakRegisterOpenWith "avi"
-  !insertmacro ssakRegisterOpenWith "webm"
-  !insertmacro ssakRegisterOpenWith "m4v"
-  !insertmacro ssakRegisterOpenWith "wmv"
-  !insertmacro ssakRegisterOpenWith "flv"
-  !insertmacro ssakRegisterOpenWith "ts"
-  !insertmacro ssakRegisterOpenWith "mts"
-  !insertmacro ssakRegisterOpenWith "m2ts"
-  !insertmacro ssakRegisterOpenWith "mpg"
-  !insertmacro ssakRegisterOpenWith "mpeg"
+  !insertmacro ssakRegisterVideoExtensions
 
   Push $R8
   StrCpy $R8 "0"
@@ -459,19 +489,7 @@
   !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
   !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
 
-  !insertmacro ssakUnregisterOpenWith "mp4"
-  !insertmacro ssakUnregisterOpenWith "mkv"
-  !insertmacro ssakUnregisterOpenWith "mov"
-  !insertmacro ssakUnregisterOpenWith "avi"
-  !insertmacro ssakUnregisterOpenWith "webm"
-  !insertmacro ssakUnregisterOpenWith "m4v"
-  !insertmacro ssakUnregisterOpenWith "wmv"
-  !insertmacro ssakUnregisterOpenWith "flv"
-  !insertmacro ssakUnregisterOpenWith "ts"
-  !insertmacro ssakUnregisterOpenWith "mts"
-  !insertmacro ssakUnregisterOpenWith "m2ts"
-  !insertmacro ssakUnregisterOpenWith "mpg"
-  !insertmacro ssakUnregisterOpenWith "mpeg"
+  !insertmacro ssakUnregisterVideoExtensions
 
   System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
 !macroend

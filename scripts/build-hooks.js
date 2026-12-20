@@ -9,6 +9,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { assertAllListed, renderAppFilesNsh } = require('./nsis-app-files.js');
+const { writeVideoExtensionsNsh } = require('./nsis-video-extensions.js');
 const { FIXED_NAME, currentSource, hashFile } = require('./release-assets.js');
 
 const BOM = String.fromCharCode(0xfeff);
@@ -25,6 +26,10 @@ async function afterPack(context) {
   const text = renderAppFilesNsh(context.appOutDir, context.packager.appInfo.productFilename);
   fs.writeFileSync(nsh, BOM + text); // makensis 가 UTF-8 로 읽도록 BOM 을 붙인다
   process.env.SSAKSSAK_APP_FILES_NSH = nsh; // build/installer.nsh 의 !include 가 읽는다
+
+  const extsNsh = path.join(context.outDir, 'video-extensions.nsh');
+  writeVideoExtensionsNsh(extsNsh);
+  process.env.SSAKSSAK_VIDEO_EXTS_NSH = extsNsh;
 }
 
 // 탐색기의 '연결 프로그램'은 실행 파일의 FileDescription 을 보여 준다. productName 을 바꾸면 실행 파일 ·

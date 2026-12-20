@@ -265,6 +265,15 @@ function openFileInRenderer(p) {
   }
 }
 
+// 탐색기 · 연결 프로그램이 넘긴 파일을 열지 못했을 때 렌더러의 실패 안내로 보낸다.
+function openFailureInRenderer(message) {
+  if (state.rendererReady && state.mainWindow && !state.mainWindow.isDestroyed()) {
+    state.mainWindow.webContents.send('app:open-failure', message);
+  } else if (!state.pendingOpenFailures.includes(message)) {
+    state.pendingOpenFailures.push(message);
+  }
+}
+
 // Forward mpv status to the renderer. Shared so a pre-warmed controller and the
 // IPC handlers bind the same callback (ensureMpv only binds onStatus on the
 // first call that creates the controller).
@@ -509,4 +518,5 @@ module.exports = {
   showSeekPreview,
   hideSeekPreview,
   openFileInRenderer,
+  openFailureInRenderer,
 };

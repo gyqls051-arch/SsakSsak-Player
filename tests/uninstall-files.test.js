@@ -7,9 +7,16 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { assertAllListed, listAppFiles, renderAppFilesNsh } = require('../scripts/nsis-app-files.js');
+const { renderVideoExtensionsNsh, videoExtensions } = require('../scripts/nsis-video-extensions.js');
 const { afterAllArtifactBuild } = require('../scripts/build-hooks.js');
 
 const root = path.join(__dirname, '..');
+const BUILDER_INCLUDE = path.join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include');
+const writeExtsNsh = (dir) => {
+  const file = path.join(dir, 'video-extensions.nsh');
+  fs.writeFileSync(file, String.fromCharCode(0xfeff) + renderVideoExtensionsNsh());
+  return file;
+};
 const PRODUCT = '싹싹플레이어';
 const LEGACY_PRODUCT = '싹싹김치 플레이어';
 const LEGACY_EXE = `${LEGACY_PRODUCT}.exe`;
@@ -88,9 +95,16 @@ test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 �
   assert.match(nsh, /!macro ssakDeleteOldExeIfOurs FILE[\s\S]*ssakReadProductName "\$\{FILE\}"[\s\S]*\$R9 == "\$\{SSAK_PRODUCT_NAME\}"[\s\S]*\$R9 == "\$\{SSAK_LEGACY_PRODUCT_NAME\}"[\s\S]*Delete "\$\{FILE\}"/);
   assert.match(nsh, /!define SSAK_LEGACY_EXE_NAME "싹싹김치 플레이어\.exe"/);
   assert.match(nsh, /!define SSAK_LEGACY_UNINSTALL_NAME "Uninstall 싹싹김치 플레이어\.exe"/);
-  for (const ext of ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg']) {
-    assert.match(nsh, new RegExp(`!insertmacro ssakRegisterOpenWith "${ext}"`));
-    assert.match(nsh, new RegExp(`!insertmacro ssakUnregisterOpenWith "${ext}"`));
+  assert.match(nsh, /!insertmacro ssakRegisterVideoExtensions/);
+  assert.match(nsh, /!insertmacro ssakUnregisterVideoExtensions/);
+  assert.match(nsh, /!insertmacro ssakCleanLegacyVideoExtensions/);
+  const exts = videoExtensions();
+  for (const ext of ['3gp', 'ogv']) assert.ok(exts.includes(ext), ext);
+  const extsNsh = renderVideoExtensionsNsh();
+  for (const ext of exts) {
+    assert.ok(extsNsh.includes(`!insertmacro ssakRegisterOpenWith "${ext}"`), ext);
+    assert.ok(extsNsh.includes(`!insertmacro ssakUnregisterOpenWith "${ext}"`), ext);
+    assert.ok(extsNsh.includes(`!insertmacro ssakCleanLegacyExt "${ext}"`), ext);
   }
   assert.doesNotMatch(nsh, /WriteRegStr\s+SHELL_CONTEXT\s+"Software\\Classes\\\.\$\{EXT\}"/);
   // 경로를 따옴표 없는 명령 문자열에 이어 붙여 실행하지 않는다.
@@ -115,6 +129,7 @@ test('제거 실행: 실제 NSIS 로 만든 제거기가 사용자 파일을 남
   put(app, APP_FILES);
   const nsh = path.join(work, 'app-files.nsh');
   fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+  const extsNsh = writeExtsNsh(work);
 
   // 레지스트리 · 바로가기 없이 customRemoveFiles 만 실행하는 작은 프로그램.
   const exe = path.join(work, 'remove.exe');
@@ -123,6 +138,7 @@ Unicode true
 OutFile "${exe}"
 RequestExecutionLevel user
 SilentInstall silent
+!addincludedir "${BUILDER_INCLUDE}"
 !include LogicLib.nsh
 !include FileFunc.nsh
 Var updated
@@ -143,7 +159,7 @@ SectionEnd
   execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
     input: script,
     cwd: work,
-    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh, SSAKSSAK_VIDEO_EXTS_NSH: extsNsh },
   });
 
   const USER_FILES = ['내 영상.mp4', 'my-tool.exe', 'resources/메모.txt', 'resources/bin/다른도구.exe', '내 폴더/a.txt'];
@@ -216,6 +232,7 @@ test('옛 바로가기 정리: 대상이 우리 실행 파일인 바로가기만
   put(otherDir, [`${PRODUCT}.exe`, 'other.exe']);
   const nsh = path.join(work, 'app-files.nsh');
   fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+  const extsNsh = writeExtsNsh(work);
 
   const linksDir = path.join(work, 'links');
   fs.mkdirSync(linksDir);
@@ -231,6 +248,7 @@ Unicode true
 OutFile "${checker}"
 RequestExecutionLevel user
 SilentInstall silent
+!addincludedir "${BUILDER_INCLUDE}"
 !include LogicLib.nsh
 !include FileFunc.nsh
 !define VERSION "0.3.1"
@@ -260,7 +278,7 @@ SectionEnd
   execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
     input: script,
     cwd: work,
-    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh, SSAKSSAK_VIDEO_EXTS_NSH: extsNsh },
   });
   const run = spawnSync(checker, [], { windowsVerbatimArguments: true });
   assert.equal(run.status, 0);
@@ -285,6 +303,7 @@ test('옛 이름 정리: 우리 옛 실행 파일만 지우고, 옛 실행 파�
   fs.mkdirSync(app);
   const nsh = path.join(work, 'app-files.nsh');
   fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+  const extsNsh = writeExtsNsh(work);
   const ourExe = path.join(app, `${PRODUCT}.exe`);
   put(app, [`${PRODUCT}.exe`]);
 
@@ -343,6 +362,7 @@ OutFile "${checker}"
 RequestExecutionLevel user
 SilentInstall silent
 !addplugindir /x86-unicode "${resourcesDir}"
+!addincludedir "${BUILDER_INCLUDE}"
 !include LogicLib.nsh
 !include FileFunc.nsh
 !define VERSION "0.3.1"
@@ -418,7 +438,7 @@ SectionEnd
   execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
     input: script,
     cwd: work,
-    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh, SSAKSSAK_VIDEO_EXTS_NSH: extsNsh },
   });
   const run = spawnSync(checker, [], { windowsVerbatimArguments: true });
   assert.equal(run.status, 0);
@@ -435,6 +455,58 @@ SectionEnd
     foreign: 'kept',
     noVersion: 'kept',
   });
+});
+
+test('실행 중 검사: 새 이름과 옛 이름(싹싹김치 플레이어.exe)을 모두 검사하는 매크로가 실제 NSIS 로 컴파일된다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
+  const work = temp(t);
+  const app = path.join(work, 'app');
+  fs.mkdirSync(app);
+  const nsh = path.join(work, 'app-files.nsh');
+  fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+  const extsNsh = writeExtsNsh(work);
+  const out = path.join(work, 'check-running.exe');
+  const nsisDir = path.dirname(path.dirname(makensis));
+  const script = `
+Unicode true
+Name "checker"
+OutFile "${out}"
+RequestExecutionLevel user
+SilentInstall silent
+!addincludedir "${BUILDER_INCLUDE}"
+!include LogicLib.nsh
+!include FileFunc.nsh
+!define APP_EXECUTABLE_FILENAME "${PRODUCT}.exe"
+!define PRODUCT_NAME "${PRODUCT}"
+!define PRODUCT_FILENAME "${PRODUCT}"
+!define VERSION "0.3.1"
+!define APP_ID "com.ssaksaak.player"
+Var updated
+!macro _isUpdated _a _b _t _f
+  StrCmp $updated "1" \`\${_t}\` \`\${_f}\`
+!macroend
+!define isUpdated \`"" isUpdated ""\`
+LangString appRunning 1033 "running"
+LangString appCannotBeClosed 1033 "cannot close"
+LangString appClosing 1033 "closing"
+!include "${path.join(root, 'build', 'installer.nsh')}"
+!include "allowOnlyOneInstallerInstance.nsh"
+Section
+  ReadEnvStr $updated SSAK_TEST_UPDATED
+  StrCpy $ssakLegacyVideoFile "0"
+  StrCpy $INSTDIR "${app}"
+  !insertmacro CHECK_APP_RUNNING
+SectionEnd
+`;
+  execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
+    input: script,
+    cwd: work,
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh, SSAKSSAK_VIDEO_EXTS_NSH: extsNsh },
+  });
+  assert.ok(fs.existsSync(out));
+  const source = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
+  assert.match(source, /!macro customCheckAppRunning[\s\S]*!insertmacro _CHECK_APP_RUNNING[\s\S]*SSAK_LEGACY_EXE_NAME/);
+  assert.match(source, /!insertmacro FIND_PROCESS "\$\{SSAK_LEGACY_EXE_NAME\}" \$R0/);
+  assert.match(source, /!insertmacro KILL_PROCESS "\$\{SSAK_LEGACY_EXE_NAME\}" 0/);
 });
 
 test('빌드 기록: 이번 빌드가 설치 파일을 만들었을 때만 쓴다', async (t) => {
