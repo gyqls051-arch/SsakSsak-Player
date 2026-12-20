@@ -426,7 +426,6 @@
     Quit
   ${EndIf}
   ClearErrors
-  !insertmacro SSAK_PREPARE_INSTALL
 !macroend
 
 !macro customInstall
