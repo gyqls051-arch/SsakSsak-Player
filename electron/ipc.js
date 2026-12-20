@@ -12,7 +12,7 @@ const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
 const { sendReport } = require('./report-link.js');
 const { RELEASE_PAGE_URL, checkForUpdate } = require('./update-check.js');
-const { createAppUpdate } = require('./app-update.js');
+const { createAppUpdate, assertNotUpdating } = require('./app-update.js');
 const updateProduct = require('./update-product.json');
 const {
   clearUpdateSuppression,
@@ -279,6 +279,7 @@ function prepareClip(params, allowedExts) {
 // 준비 단계(인코더 조사)부터 '작업 중'으로 세어, 그때 종료해도 경고가 나오게 한다.
 function runExport(target, run) {
   return withOutput(target, async () => {
+    assertNotUpdating(state);
     state.activeExports += 1;
     state.workId += 1;
     try {
@@ -719,6 +720,7 @@ function registerIpc() {
 
   // 화면 저장이 끝나기 전에 앱 안 업데이트가 mpv 를 끝내지 못하게 센다(app-update.js 의 busyReasonOf).
   async function counted(work) {
+    assertNotUpdating(state);
     state.capturing += 1;
     try {
       return await work();
@@ -946,6 +948,7 @@ function registerIpc() {
   }
   secureHandle('transcode:start', async (_evt, params) => {
     if (state.currentJob) throw new Error('이미 진행 중인 트랜스코딩이 있습니다');
+    assertNotUpdating(state);
     const task = createTranscodeTask();
     state.currentJob = task;
     state.workId += 1;
