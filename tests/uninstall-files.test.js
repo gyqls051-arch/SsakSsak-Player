@@ -60,6 +60,9 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
     /!macro customInit[\s\S]*ReadRegStr \$0 HKLM "\$\{UNINSTALL_REGISTRY_KEY\}" UninstallString[\s\S]*ReadRegStr \$1 HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation[\s\S]*MessageBox MB_OK\|MB_ICONINFORMATION\|MB_SETFOREGROUND "예전에 모든 사용자용으로 설치한 싹싹플레이어가 있어요\.[^"]*" \/SD IDOK[\s\S]*SetErrorLevel \$\{SSAK_EXIT_PER_MACHINE\}[\s\S]*Quit/,
   );
   assert.match(nsh, /!define SSAK_EXIT_PER_MACHINE 5/);
+  // 새 설치에서 가끔 System.dll 0xc0000005: electron-builder 가 새 설치 위치를 정할 때 8192자를 읽는 줄을 피한다.
+  assert.match(nsh, /!macro preInit[\s\S]*ReadRegStr \$0 HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation[\s\S]*\$\{If\} \$0 == ""[\s\S]*WriteRegStr HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation "\$LOCALAPPDATA\\Programs\\\$\{APP_FILENAME\}"[\s\S]*StrCpy \$ssakTempInstallKey "1"/);
+  assert.match(nsh, /!macro customInit\s+\$\{If\} \$ssakTempInstallKey == "1"\s+DeleteRegValue HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+DeleteRegKey \/ifempty HKCU "\$\{INSTALL_REGISTRY_KEY\}"/);
   // UAC 로 올라간 실행만 옛 제거기를 부르기 전에 막는다: 토큰 TokenElevationType(18) 값 2. 못 읽으면 관리자일 때만. 토큰 핸들은 닫는다.
   const elev = nsh.match(/!macro SSAK_BLOCK_UAC_ELEVATED EXIT_CODE[\s\S]*?!macroend/)[0];
   assert.match(elev, /OpenProcessToken\(p r2, i 8, \*p \.r3\)/);
@@ -68,7 +71,7 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 기�
   assert.match(elev, /\$5 == "0"\s+\$\{AndIf\} \$\{UAC_IsAdmin\}\s+StrCpy \$5 "2"/);
   assert.match(elev, /\$\{If\} \$5 == "2"[\s\S]*관리자 권한 없이 설치해 주세요\. 설치 파일을 그냥 두 번 누르면 돼요\.[\s\S]*SetErrorLevel \$\{EXIT_CODE\}[\s\S]*Quit/);
   assert.equal(nsh.replace(elev, '').includes('UAC_IsAdmin'), false);
-  assert.match(nsh, /!macro customInit\s+!insertmacro SSAK_BLOCK_UAC_ELEVATED \$\{SSAK_EXIT_PER_MACHINE\}\s[\s\S]*ReadRegStr \$0 HKLM/);
+  assert.match(nsh, /!macro customInit[\s\S]*?!insertmacro SSAK_BLOCK_UAC_ELEVATED \$\{SSAK_EXIT_PER_MACHINE\}\s[\s\S]*ReadRegStr \$0 HKLM/);
   assert.match(nsh, /!macro customInit[\s\S]*GetParameters[\s\S]*GetOptions\} \$0 "\/allusers"[\s\S]*SetErrorLevel \$\{SSAK_EXIT_PER_MACHINE\}[\s\S]*Quit/);
   assert.match(
     nsh,
