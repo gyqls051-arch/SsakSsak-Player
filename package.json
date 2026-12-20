@@ -2,7 +2,7 @@
   "name": "ssaksaak-kimchi-player",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "싹싹플레이어",
   "author": "싹싹김치",
   "main": "electron/main.js",
