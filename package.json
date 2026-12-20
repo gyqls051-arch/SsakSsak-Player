@@ -17,6 +17,7 @@
     "setup:bin": "pwsh -ExecutionPolicy Bypass -File scripts/setup-binaries.ps1",
     "verify:bin": "pwsh -ExecutionPolicy Bypass -File scripts/setup-binaries.ps1 -VerifyOnly",
     "release:assets": "node scripts/release-assets.js",
+    "nsis:extensions": "node scripts/nsis-video-extensions.js",
     "test": "node --test \"tests/**/*.test.{js,cjs}\""
   },
   "dependencies": {
@@ -93,7 +94,6 @@
       "LICENSE",
       "THIRD_PARTY_LICENSES.md"
     ],
-    "afterPack": "scripts/build-hooks.js",
     "afterSign": "scripts/build-hooks.js",
     "afterAllArtifactBuild": "scripts/build-hooks.js",
     "win": {
@@ -107,8 +107,10 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
       "include": "build/installer.nsh",
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
       "artifactName": "SsakSsak-Player-Setup.${ext}",
       "installerIcon": "resources/brand/app.ico",
       "uninstallerIcon": "resources/brand/app.ico",

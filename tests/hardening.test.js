@@ -105,17 +105,22 @@ test('공급망: 바이너리가 정확한 태그 + SHA-256 으로 고정되고 
   assert.doesNotMatch(read('scripts/setup-binaries.ps1'), /releases\/latest|winget/);
 });
 
-test('패키징: 잠금 파일에 있는 바이너리와 라이선스만 설치본에 담고, 담은 뒤 다시 검사한다', () => {
+test('패키징: 잠금 파일에 있는 바이너리와 라이선스만 설치본에 담고, 빌드 전에 다시 검사한다', () => {
   const lock = JSON.parse(read('scripts/binaries.lock.json'));
-  const { build } = JSON.parse(read('package.json'));
+  const pkg = JSON.parse(read('package.json'));
+  const { build } = pkg;
   const bin = build.extraResources.find((entry) => entry.to === 'bin');
   const expected = [...lock.archives.flatMap((a) => Object.keys(a.files)), ...Object.keys(lock.licenses)];
   assert.deepEqual([...bin.filter].sort(), expected.sort());
+  assert.match(pkg.scripts['electron:build'], /npm run verify:bin && npm run build && electron-builder/);
+  // afterPack(파일 목록 생성기)은 없앴다. 화면 이름 수정과 빌드 기록만 남긴다.
+  assert.equal(build.afterPack, undefined);
   const hooks = require('../scripts/build-hooks.js');
-  for (const name of ['afterPack', 'afterSign', 'afterAllArtifactBuild']) {
+  for (const name of ['afterSign', 'afterAllArtifactBuild']) {
     assert.equal(build[name], 'scripts/build-hooks.js');
     assert.equal(typeof hooks[name], 'function');
   }
+  assert.equal(hooks.afterPack, undefined);
 });
 
 test('고지: 대응 소스가 확보되기 전에는 완료로 적지 않는다', () => {
@@ -173,7 +178,8 @@ test('확장자: 영상 목록은 한 곳에서 관리하고 3GP · OGV 도 파�
     assert.ok(nsh.includes(`!insertmacro ssakCleanLegacyExt "${ext}"`), `clean ${ext}`);
   }
   const installer = read('build/installer.nsh');
-  assert.ok(installer.includes('!include "$%SSAKSSAK_VIDEO_EXTS_NSH%"'));
+  assert.ok(installer.includes('!include "${__FILEDIR__}\\video-extensions.nsh"'));
+  assert.equal(read('build/video-extensions.nsh'), String.fromCharCode(0xfeff) + nsh, 'npm run nsis:extensions 로 다시 만든다');
   assert.ok(installer.includes('!insertmacro ssakRegisterVideoExtensions'));
   assert.ok(installer.includes('!insertmacro ssakUnregisterVideoExtensions'));
   assert.ok(installer.includes('!insertmacro ssakCleanLegacyVideoExtensions'));

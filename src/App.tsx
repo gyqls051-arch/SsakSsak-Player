@@ -604,7 +604,11 @@ export default function App() {
       }
       try {
         await window.offcut.mpv.setProperty('sub-codepage', SUBTITLE_CODEPAGE[encoding]);
-        await window.offcut.mpv.command('reloadSubs');
+        // 자막이 없으면 mpv 가 sub-reload 를 거부하므로, 선택된 외부 자막이 있을 때만 다시 읽는다.
+        const tracks = await window.offcut.mpv.getTracks().catch(() => []);
+        if (tracks.some((t) => t.type === 'sub' && t.external && t.selected)) {
+          await window.offcut.mpv.command('reloadSubs');
+        }
         showTransient({ kind: 'info', text: `자막 글자 인코딩: ${label}` });
       } catch (e) {
         showFailure('자막 인코딩을 바꾸지 못했어요', e);
