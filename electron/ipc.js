@@ -12,6 +12,8 @@ const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
 const { sendReport } = require('./report-link.js');
 const { RELEASE_PAGE_URL, checkForUpdate } = require('./update-check.js');
+const { createAppUpdate } = require('./app-update.js');
+const updateProduct = require('./update-product.json');
 const {
   clearUpdateSuppression,
   isRequiredAlert,
@@ -715,9 +717,20 @@ function registerIpc() {
     return { sourceName, inputPath, timePos, frame };
   }
 
+  // 화면 저장이 끝나기 전에 앱 안 업데이트가 mpv 를 끝내지 못하게 센다(app-update.js 의 busyReasonOf).
+  async function counted(work) {
+    state.capturing += 1;
+    try {
+      return await work();
+    } finally {
+      state.capturing -= 1;
+    }
+  }
+
   // Capture via mpv's native screenshot-to-file so the saved image is exactly
   // the frame mpv is displaying (an ffmpeg re-decode can land ±1 frame off).
-  secureHandle('capture:now', async (_evt, opts) => {
+  secureHandle('capture:now', (_evt, opts) => counted(() => captureNow(opts)));
+  async function captureNow(opts) {
     const ext = opts && opts.format === 'jpg' ? 'jpg' : 'png';
     const m = ensureMpv(onStatus);
     // Metadata first (the filename embeds the timecode), then the shot itself.
@@ -752,7 +765,7 @@ function registerIpc() {
       time: timePos,
       frame,
     };
-  });
+  }
 
   // Electron 45 replaced the old synchronous clipboard.writeImage with the
   // async W3C-style clipboard.write([ClipboardItem]). Keep the legacy path for
@@ -775,7 +788,8 @@ function registerIpc() {
   }
 
   // Copy the current frame straight to the OS clipboard (no disk file kept).
-  secureHandle('capture:copyCurrent', async () => {
+  secureHandle('capture:copyCurrent', () => counted(copyCurrentFrame));
+  async function copyCurrentFrame() {
     const m = ensureMpv(onStatus);
     await readCurrentFrame(); // throws if nothing is playing
     // 이름이 겹칠 수 없게 이번에만 쓰는 폴더를 새로 만들고, 그 폴더만 지운다.
@@ -790,7 +804,7 @@ function registerIpc() {
       await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     }
     return { ok: true };
-  });
+  }
 
   secureHandle('capture:readDataUrl', async (_evt, p) => {
     const canonical = canonicalExistingPath(p);
@@ -1116,11 +1130,27 @@ function registerIpc() {
     currentVersion: app.getVersion(),
     fetchImpl: (url, init) => net.fetch(url, init),
   });
+  const sendToWindow = (channel, payload) => {
+    if (state.mainWindow && !state.mainWindow.isDestroyed()) state.mainWindow.webContents.send(channel, payload);
+  };
+  const updateFlow = createAppUpdate({
+    app,
+    state,
+    product: updateProduct,
+    send: (_channel, payload) => sendToWindow('updates:progress', payload),
+  });
+  // 시작할 때 한 번 판정한다. 끝내지 못한 설치는 사용자가 다시 설치하거나 새 버전을 받을 때까지 남는다.
+  let startupOutcome = null;
   secureHandle('updates:info', () => ({
     version: app.getVersion(),
-    autoUpdate: false,
+    autoUpdate: updateFlow.enabled(),
+    reinstall: startupOutcome && startupOutcome.kind === 'unfinished'
+      ? { version: startupOutcome.version, canReinstall: updateFlow.canReinstall() }
+      : null,
     prefs: loadUpdatePrefs(updatePrefsPath()),
   }));
+  secureHandle('updates:updateNow', (_evt, expected) => updateFlow.updateNow(typeof expected === 'string' ? expected : undefined));
+  secureHandle('updates:reinstall', () => updateFlow.reinstall());
   secureHandle('updates:check', async () => {
     const result = await fetchUpdate();
     return {
@@ -1160,6 +1190,8 @@ function registerIpc() {
   secureHandle('app:rendererReady', () => {
     state.rendererReady = true;
     if (!state.mainWindow || state.mainWindow.isDestroyed()) return;
+    if (!startupOutcome) startupOutcome = updateFlow.reconcile();
+    if (startupOutcome.kind !== 'none') state.mainWindow.webContents.send('updates:outcome', startupOutcome);
     for (const failure of state.pendingOpenFailures.splice(0)) {
       state.mainWindow.webContents.send('app:open-failure', failure);
     }

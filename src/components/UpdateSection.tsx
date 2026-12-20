@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { showFailure } from '../store/dialogStore';
 import { describeFailure, type FailureInfo } from '../utils/errors';
 import { formatUpdateNotice } from '../utils/updateFormat';
+import { prepareForUpdate } from '../utils/updatePrepare';
 import { createUpdateSession, EMPTY_UPDATE_VIEW, type UpdateView } from '../utils/updateSession';
 import FailureDetail from './FailureDetail';
 import Icon, { Spinner } from './Icon';
@@ -12,16 +13,23 @@ interface Props {
   autoFocus?: boolean;
   /** 알림을 미루거나 건너뛴 뒤 창을 닫는다. */
   onClose: () => void;
+  /** 방금 업데이트를 마치고 켜졌으면 그 버전. */
+  doneVersion?: string | null;
 }
 
+const NEWER = ['new_version', 'manual_update', 'force_update'];
+
 /** 버전 · 시작할 때 확인 · 지금 확인. 설정 창과 새 버전 알림 창이 같은 것을 쓴다. */
-export default function UpdateSection({ initialCheck = null, autoFocus = false, onClose }: Props) {
+export default function UpdateSection({ initialCheck = null, autoFocus = false, onClose, doneVersion = null }: Props) {
   const [view, setView] = useState<UpdateView<FailureInfo>>(() => ({
     ...EMPTY_UPDATE_VIEW,
     prefs: initialCheck?.prefs ?? null,
     check: initialCheck ? { state: 'done', response: initialCheck } : { state: 'idle' },
   }));
   const [actionBusy, setActionBusy] = useState(false);
+  /** 앱 안 업데이트 진행: null 이면 하지 않는 중, percent 가 null 이면 받기 전·설치 시작. */
+  const [install, setInstall] = useState<{ percent: number | null; launching: boolean } | null>(null);
+  const [installFailure, setInstallFailure] = useState<{ message: string; fallback: boolean } | null>(null);
   const sessionRef = useRef<ReturnType<typeof createUpdateSession<FailureInfo>> | null>(null);
 
   useEffect(() => {
@@ -43,11 +51,51 @@ export default function UpdateSection({ initialCheck = null, autoFocus = false, 
     return () => session.dispose();
   }, [initialCheck]);
 
+  useEffect(
+    () => window.offcut.updates.onProgress(({ percent }) => setInstall((prev) => (prev ? { ...prev, percent } : prev))),
+    [],
+  );
+
   const { info, infoFailed, prefs, check, alreadyOpened } = view;
   const checking = check.state === 'checking';
   const result = check.state === 'done' ? check.response.result : null;
   const suppressible = !!result && (result.kind === 'new_version' || result.kind === 'manual_update') && !result.required;
   const autoCheck = prefs?.auto_check_enabled ?? true;
+  const inApp = info?.autoUpdate === true && !installFailure?.fallback;
+  const pending = inApp ? info?.reinstall ?? null : null;
+  const newer = !!result && NEWER.includes(result.kind);
+  // 끝내지 못한 설치가 있어도 더 새 버전이 있는지는 계속 확인한다. 새 버전이 있으면 그쪽이 앞 단추다.
+  const mode: 'page' | 'inapp' | 'reinstall' = pending && !newer ? 'reinstall' : inApp && newer ? 'inapp' : 'page';
+  const installing = install !== null;
+
+  useEffect(() => {
+    if (pending && check.state === 'idle') void sessionRef.current?.runCheck();
+  }, [pending, check.state]);
+
+  const runInstall = async (kind: 'update' | 'reinstall') => {
+    if (installing) return;
+    setInstallFailure(null);
+    const prep = await prepareForUpdate();
+    if (!prep.proceed) return;
+    setInstall({ percent: null, launching: false });
+    try {
+      const response = kind === 'reinstall'
+        ? await window.offcut.updates.reinstall()
+        : await window.offcut.updates.updateNow(result?.latest || undefined);
+      if (response.ok) {
+        // 설치 프로그램이 플레이어를 끝내고 새 버전으로 다시 켠다.
+        setInstall({ percent: 100, launching: true });
+        return;
+      }
+      prep.resume();
+      setInstallFailure({ message: response.message || '업데이트하지 못했어요.', fallback: response.fallback === true });
+      void sessionRef.current?.loadInfo();
+    } catch (e) {
+      prep.resume();
+      setInstallFailure({ message: describeFailure(e).cause, fallback: false });
+    }
+    setInstall(null);
+  };
 
   const runPrefAction = async (action: () => Promise<unknown>, closeAfter: boolean) => {
     if (actionBusy) return;
@@ -130,12 +178,53 @@ export default function UpdateSection({ initialCheck = null, autoFocus = false, 
           </div>
         )}
         {alreadyOpened && <p>방금 브라우저에서 열었어요. 보이지 않으면 잠시 뒤 다시 눌러 주세요.</p>}
+        {doneVersion && !installing && (
+          <p className="rounded-2xl bg-done-soft px-4 py-3 text-done">업데이트했어요. 지금 v{doneVersion} 이에요.</p>
+        )}
+        {pending && !installing && (
+          <div className="space-y-1 rounded-2xl bg-warn-soft px-4 py-3 text-warn">
+            <p className="font-bold">지난 업데이트를 마치지 못했어요</p>
+            <p>
+              {pending.canReinstall
+                ? `v${pending.version} 설치가 끝나지 않았어요. 다시 설치하면 이어서 마쳐요.`
+                : `v${pending.version} 설치가 끝나지 않았어요. 받아 둔 파일이 없어 새로 받아야 해요.`}
+            </p>
+          </div>
+        )}
+        {install && (
+          <p className="tabular-nums">
+            {install.launching
+              ? '설치 프로그램을 시작했어요. 곧 플레이어가 꺼졌다가 다시 켜져요.'
+              : install.percent === null
+                ? '새 버전을 준비하는 중…'
+                : `새 버전을 받는 중이에요… ${install.percent}%`}
+          </p>
+        )}
+        {installFailure && (
+          <div className="space-y-1 rounded-2xl bg-danger-soft px-4 py-3">
+            <p className="font-bold text-danger">업데이트하지 못했어요</p>
+            <p className="text-danger">{installFailure.message}</p>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {mode === 'inapp' && (
+          <button disabled={installing} onClick={() => void runInstall('update')} className="btn btn-primary">
+            {installing ? <Spinner /> : null}
+            지금 업데이트
+          </button>
+        )}
+        {mode === 'reinstall' && (
+          <button disabled={installing} onClick={() => void runInstall(pending?.canReinstall ? 'reinstall' : 'update')} className="btn btn-primary">
+            {installing ? <Spinner /> : null}
+            {pending?.canReinstall ? '다시 설치하기' : '다시 받아 설치하기'}
+          </button>
+        )}
         <button
+          disabled={installing}
           onClick={() => void sessionRef.current?.openReleases()}
-          className={`btn ${suppressible ? 'btn-primary' : ''}`}
+          className={`btn ${suppressible && mode === 'page' ? 'btn-primary' : ''}`}
         >
           릴리스 페이지 열기
         </button>
@@ -161,7 +250,9 @@ export default function UpdateSection({ initialCheck = null, autoFocus = false, 
         )}
       </div>
       <p className="text-[13px] text-mute">
-        새 버전은 저절로 설치되지 않아요. 공식 릴리스 페이지에서 직접 받아 설치해 주세요.
+        {inApp
+          ? '"지금 업데이트"를 누르면 새 버전을 받아 설치하고 플레이어를 다시 켜요. 누르기 전에는 아무것도 설치되지 않아요.'
+          : '새 버전은 저절로 설치되지 않아요. 공식 릴리스 페이지에서 직접 받아 설치해 주세요.'}
       </p>
     </div>
   );

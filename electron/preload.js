@@ -105,6 +105,18 @@ contextBridge.exposeInMainWorld('offcut', {
     skipVersion: (version) => ipcRenderer.invoke('updates:skipVersion', version),
     clearSuppression: () => ipcRenderer.invoke('updates:clearSuppression'),
     openReleases: () => ipcRenderer.invoke('updates:openReleases'),
+    updateNow: (expected) => ipcRenderer.invoke('updates:updateNow', expected),
+    reinstall: () => ipcRenderer.invoke('updates:reinstall'),
+    onProgress: (handler) => {
+      const listener = (_evt, payload) => handler(payload);
+      ipcRenderer.on('updates:progress', listener);
+      return () => ipcRenderer.removeListener('updates:progress', listener);
+    },
+    onOutcome: (handler) => {
+      const listener = (_evt, payload) => handler(payload);
+      ipcRenderer.on('updates:outcome', listener);
+      return () => ipcRenderer.removeListener('updates:outcome', listener);
+    },
   },
   app: {
     confirmQuit: (promptId) => ipcRenderer.invoke('app:confirmQuit', promptId),

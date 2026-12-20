@@ -285,6 +285,7 @@ function emitStatus(status) {
 
 function ensureMpv(onStatus) {
   if (state.mpv) return state.mpv;
+  if (state.updateInstalling) throw new Error('업데이트를 설치하는 중이라 지금은 재생할 수 없어요.');
   const mpvPath = resolveBinary('mpv.exe');
   if (!mpvPath) throw new Error('mpv.exe not found in resources/bin');
   const vw = getVideoWindow();
