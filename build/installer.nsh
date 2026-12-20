@@ -9,6 +9,15 @@
 
 !include "$%SSAKSSAK_APP_FILES_NSH%"
 
+# 화면 이름은 싹싹플레이어로 바뀌었지만 0.3.1 까지는 실행 파일과 바로가기 · 설치 화면이
+# 옛 이름(싹싹김치 플레이어)이었다. 덮어 설치할 때 옛 실행 파일 · 옛 바로가기 · 옛 파일 연결만
+# 골라 정리하기 위해 옛 이름을 함께 기억한다.
+!define SSAK_PRODUCT_NAME "싹싹플레이어"
+!define SSAK_LEGACY_PRODUCT_NAME "싹싹김치 플레이어"
+!define SSAK_LEGACY_EXE_NAME "싹싹김치 플레이어.exe"
+!define SSAK_LEGACY_UNINSTALL_NAME "Uninstall 싹싹김치 플레이어.exe"
+!define SSAK_LEGACY_SHORTCUT_NAME "싹싹김치 플레이어"
+
 # $R0: "0" 이면 정상, 아니면 옮기지 못한 파일.
 !macro ssakStashFile FILE
   ${if} $R0 == "0"
@@ -67,8 +76,9 @@
   ClearErrors
 !macroend
 
-# productName 은 기존 설치 폴더 · 설정 폴더 · 실행 파일 이름을 유지하기 위해 그대로 두고,
-# 설치/제거 화면에 보이는 이름만 새 이름(싹싹플레이어)으로 덮어쓴다.
+# productName · 실행 파일 · 제품 이름은 모두 싹싹플레이어다. 설정 폴더(package.json name)와
+# 설치 폴더(appId 기준 · 이름과 무관)는 그대로라 기존 사용자의 설정이 남는다.
+# 설치/제거 화면 이름은 productName 에 기대지 않고 여기서 한 번 더 고정한다.
 # electron-builder 기본 템플릿이 먼저 Name 을 선언하므로 warning 6029(-WX 오류)를 해당 줄에서만 끈다.
 !macro customHeader
   !pragma warning disable 6029
@@ -85,13 +95,13 @@
   !endif
 !endif
 
-# $R0 의 명령 끝이 이 앱 실행 파일을 여는 모양인지 본다. 결과는 $R9("1" 또는 "0").
+# $R0 의 명령 끝이 이 앱 실행 파일(지금 이름 또는 옛 이름)을 여는 모양인지 본다. 결과는 $R9("1" 또는 "0").
 !macro ssakCommandPointsToApp
   StrCpy $R9 "0"
-
-  # …\싹싹김치 플레이어.exe "%1"
-  StrCpy $R1 "\${APP_EXECUTABLE_FILENAME} $\"%1$\""
   StrLen $R2 $R0
+
+  # …\싹싹플레이어.exe "%1"  ·  …\싹싹김치 플레이어.exe "%1"
+  StrCpy $R1 "\${APP_EXECUTABLE_FILENAME} $\"%1$\""
   StrLen $R3 $R1
   IntOp $R4 $R2 - $R3
   ${if} $R4 >= 0
@@ -101,7 +111,7 @@
     ${endif}
   ${endif}
 
-  # …\싹싹김치 플레이어.exe" "%1"
+  # …\싹싹플레이어.exe" "%1"  ·  …\싹싹김치 플레이어.exe" "%1"
   StrCpy $R1 "\${APP_EXECUTABLE_FILENAME}$\" $\"%1$\""
   StrLen $R3 $R1
   IntOp $R4 $R2 - $R3
@@ -109,6 +119,29 @@
     StrCpy $R5 $R0 $R3 $R4
     ${if} $R5 == $R1
       StrCpy $R9 "1"
+    ${endif}
+  ${endif}
+
+  # 0.3.1 까지 등록한 "Video File" 연결은 옛 실행 파일을 가리킨다.
+  ${if} $R9 != "1"
+    StrCpy $R1 "\${SSAK_LEGACY_EXE_NAME} $\"%1$\""
+    StrLen $R3 $R1
+    IntOp $R4 $R2 - $R3
+    ${if} $R4 >= 0
+      StrCpy $R5 $R0 $R3 $R4
+      ${if} $R5 == $R1
+        StrCpy $R9 "1"
+      ${endif}
+    ${endif}
+
+    StrCpy $R1 "\${SSAK_LEGACY_EXE_NAME}$\" $\"%1$\""
+    StrLen $R3 $R1
+    IntOp $R4 $R2 - $R3
+    ${if} $R4 >= 0
+      StrCpy $R5 $R0 $R3 $R4
+      ${if} $R5 == $R1
+        StrCpy $R9 "1"
+      ${endif}
     ${endif}
   ${endif}
 !macroend
@@ -258,16 +291,134 @@
   ${endif}
 !macroend
 
-# 구버전(싹싹김치 플레이어)에서 올릴 때 대상이 우리 실행 파일인 바로가기만 정리해 두 개 남지 않게 한다.
+# 구버전(싹싹김치 플레이어)에서 올릴 때 대상이 우리 실행 파일(지금 이름 또는 옛 이름)인 바로가기만 정리한다.
 !macro ssakRemoveLegacyShortcut LINK
   Push $R9
   !insertmacro ssakMatchShortcutTarget "${LINK}" "$appExe" $R9
+  ${if} $R9 != "1"
+    !insertmacro ssakMatchShortcutTarget "${LINK}" "$INSTDIR\${SSAK_LEGACY_EXE_NAME}" $R9
+  ${endif}
   ${if} $R9 == "1"
     WinShell::UninstShortcut "${LINK}"
     Delete "${LINK}"
     StrCpy $R8 "1"
   ${endif}
   Pop $R9
+!macroend
+
+# 바로가기가 OLD_EXE 를 가리키면 새 실행 파일을 가리키게 다시 만든다.
+# 다른 프로그램을 가리키거나 읽을 수 없으면 건드리지 않는다.
+!macro ssakRepointShortcut LINK OLD_EXE
+  Push $R9
+  !insertmacro ssakMatchShortcutTarget "${LINK}" "${OLD_EXE}" $R9
+  ${if} $R9 == "1"
+    CreateShortCut "${LINK}" "$appExe" "" "$appExe" 0 "" "" "${SSAK_PRODUCT_NAME}"
+    ClearErrors
+    WinShell::SetLnkAUMI "${LINK}" "${APP_ID}"
+  ${endif}
+  Pop $R9
+!macroend
+
+# 파일 속성의 제품 이름을 $R9 에 읽는다. 읽지 못하면 "none".
+!macro ssakReadProductName FILE
+  StrCpy $R9 "none"
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  Push $R8
+
+  StrCpy $0 "${FILE}"
+  System::Call 'version::GetFileVersionInfoSizeW(w "$0", *i .R1) i.R2'
+  ${if} $R2 > 0
+    System::Alloc $R2
+    Pop $R4
+    System::Call 'version::GetFileVersionInfoW(w "$0", i 0, i $R2, p R4) i.R5'
+    ${if} $R5 != 0
+      System::Call 'version::VerQueryValueW(p R4, w "\VarFileInfo\Translation", *p .R6, *i .R7) i.R8'
+      ${if} $R8 != 0
+        System::Call '*$R6(&i2 .R1, &i2 .R2)'
+        IntFmt $R3 "%x" $R1
+        StrLen $R5 $R3
+        ${if} $R5 == 1
+          StrCpy $R3 "000$R3"
+        ${elseIf} $R5 == 2
+          StrCpy $R3 "00$R3"
+        ${elseIf} $R5 == 3
+          StrCpy $R3 "0$R3"
+        ${endif}
+        IntFmt $R5 "%x" $R2
+        StrLen $R6 $R5
+        ${if} $R6 == 1
+          StrCpy $R5 "000$R5"
+        ${elseIf} $R6 == 2
+          StrCpy $R5 "00$R5"
+        ${elseIf} $R6 == 3
+          StrCpy $R5 "0$R5"
+        ${endif}
+        StrCpy $0 "\StringFileInfo\$R3$R5\ProductName"
+        System::Call 'version::VerQueryValueW(p R4, w "$0", *p .R6, *i .R7) i.R8'
+        ${if} $R8 != 0
+          System::Call 'kernel32::lstrcpynW(w .R9, p R6, i 260)'
+        ${endif}
+      ${endif}
+    ${endif}
+    ${if} $R4 != 0
+      System::Free $R4
+    ${endif}
+  ${endif}
+
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+# 옛 실행 파일이 우리 앱(제품 이름이 새 이름이거나 옛 이름)일 때만 지운다.
+# 사용자가 같은 이름으로 넣어 둔 다른 파일은 제품 이름이 달라 남는다.
+!macro ssakDeleteOldExeIfOurs FILE
+  ${if} ${FileExists} "${FILE}"
+  ${andIfNot} ${FileExists} "${FILE}\*.*"
+    Push $R9
+    !insertmacro ssakReadProductName "${FILE}"
+    ${if} $R9 == "${SSAK_PRODUCT_NAME}"
+    ${orIf} $R9 == "${SSAK_LEGACY_PRODUCT_NAME}"
+      ClearErrors
+      SetFileAttributes "${FILE}" NORMAL
+      Delete "${FILE}"
+      ${if} ${Errors}
+        DetailPrint "Old executable is in use, leaving it: ${FILE}"
+      ${endif}
+    ${endif}
+    Pop $R9
+  ${endif}
 !macroend
 
 !macro customInstall
@@ -289,14 +440,25 @@
 
   Push $R8
   StrCpy $R8 "0"
-  !insertmacro ssakRemoveLegacyShortcut "$DESKTOP\싹싹김치 플레이어.lnk"
-  !insertmacro ssakRemoveLegacyShortcut "$SMPROGRAMS\싹싹김치 플레이어.lnk"
+  !insertmacro ssakRemoveLegacyShortcut "$DESKTOP\${SSAK_LEGACY_SHORTCUT_NAME}.lnk"
+  !insertmacro ssakRemoveLegacyShortcut "$SMPROGRAMS\${SSAK_LEGACY_SHORTCUT_NAME}.lnk"
   Pop $R8
+
+  # 바로가기 이름은 이미 싹싹플레이어지만 옛 실행 파일을 가리키던 링크는 새 실행 파일로 다시 연결한다.
+  !insertmacro ssakRepointShortcut "$DESKTOP\${SSAK_PRODUCT_NAME}.lnk" "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakRepointShortcut "$SMPROGRAMS\${SSAK_PRODUCT_NAME}.lnk" "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+
+  # 옛 실행 파일 · 옛 제거 파일은 우리 앱일 때만 지운다.
+  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
 
   System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
 !macroend
 
 !macro customUnInstall
+  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
+
   !insertmacro ssakUnregisterOpenWith "mp4"
   !insertmacro ssakUnregisterOpenWith "mkv"
   !insertmacro ssakUnregisterOpenWith "mov"

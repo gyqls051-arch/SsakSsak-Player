@@ -225,12 +225,12 @@ test('워크플로가 올리는 파일 이름이 자산 스크립트 · package.
   }
 });
 
-test('패키징: 실행 파일의 설명 · 제품 이름만 화면 이름으로 바꾸고 파일 이름은 그대로 둔다', () => {
+test('패키징: 실행 파일 이름 · 설명 · 제품 이름이 모두 싹싹플레이어다', () => {
   const { displayNameArgs } = require('../scripts/build-hooks.js');
   const { build } = JSON.parse(read('package.json'));
   const args = displayNameArgs({ appOutDir: 'out', packager: { appInfo: { productFilename: build.productName }, config: build } });
   assert.deepEqual(args, [
-    path.join('out', '싹싹김치 플레이어.exe'),
+    path.join('out', '싹싹플레이어.exe'),
     '--set-version-string', 'FileDescription', '싹싹플레이어',
     '--set-version-string', 'ProductName', '싹싹플레이어',
   ]);

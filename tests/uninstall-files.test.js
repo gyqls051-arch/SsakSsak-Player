@@ -10,7 +10,9 @@ const { assertAllListed, listAppFiles, renderAppFilesNsh } = require('../scripts
 const { afterAllArtifactBuild } = require('../scripts/build-hooks.js');
 
 const root = path.join(__dirname, '..');
-const PRODUCT = '싹싹김치 플레이어';
+const PRODUCT = '싹싹플레이어';
+const LEGACY_PRODUCT = '싹싹김치 플레이어';
+const LEGACY_EXE = `${LEGACY_PRODUCT}.exe`;
 const APP_FILES = [
   `${PRODUCT}.exe`, 'LICENSE', 'locales/ko.pak', 'resources/app.asar', 'resources/bin/mpv.exe',
   'resources/app.asar.unpacked/node_modules/a/$b & c.node',
@@ -63,28 +65,36 @@ test('제거 목록: 포장한 파일을 하나씩 지우고, 폴더는 안쪽�
 });
 
 test('제거 설정: package.json 과 electron-builder 템플릿이 사용자 정의 제거를 쓴다', () => {
-  const { build } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const { build } = pkg;
   assert.equal(build.nsis.include, 'build/installer.nsh');
-  // productName · appId · artifactName 은 설정 폴더와 설치 경로 유지를 위해 그대로 둔다.
-  assert.equal(build.productName, PRODUCT);
+  // 설정 폴더(name) · appId · 설치 파일 이름은 그대로라 기존 설정과 업데이트 주소가 유지된다.
+  assert.equal(pkg.name, 'ssaksaak-kimchi-player');
   assert.equal(build.appId, 'com.ssaksaak.player');
   assert.equal(build.nsis.artifactName, 'SsakSsak-Player-Setup.${ext}');
-  // 사용자에게 보이는 바로가기 · 프로그램 목록 이름은 싹싹플레이어를 쓴다.
-  assert.equal(build.nsis.shortcutName, '싹싹플레이어');
-  assert.equal(build.nsis.uninstallDisplayName, '싹싹플레이어 ${version}');
+  // 화면 · 실행 파일 · 작업 관리자 제품 이름 · 바로가기 · 앱 목록 이름은 모두 싹싹플레이어다.
+  assert.equal(build.productName, PRODUCT);
+  assert.equal(build.nsis.shortcutName, PRODUCT);
+  assert.equal(build.nsis.uninstallDisplayName, PRODUCT, '앱 목록 이름에 버전 숫자를 붙이지 않는다');
   const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
   assert.equal(build.fileAssociations, undefined, '기본 파일 연결을 덮어쓰는 electron-builder fileAssociations 는 쓰지 않는다');
   assert.match(
     nsh,
     /!macro customHeader[\s\S]*!pragma warning disable 6029[\s\S]*Name "싹싹플레이어" "싹싹플레이어"[\s\S]*BrandingText "싹싹플레이어 \$\{VERSION\}"[\s\S]*!pragma warning default 6029/,
   );
-  assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*!insertmacro ssakMatchShortcutTarget "\$\{LINK\}" "\$appExe"[\s\S]*Delete "\$\{LINK\}"/);
-  assert.match(nsh, /!macro customInstall[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$DESKTOP\\싹싹김치 플레이어\.lnk"[\s\S]*!insertmacro ssakRemoveLegacyShortcut "\$SMPROGRAMS\\싹싹김치 플레이어\.lnk"/);
+  assert.match(nsh, /!macro ssakRemoveLegacyShortcut LINK[\s\S]*ssakMatchShortcutTarget "\$\{LINK\}" "\$INSTDIR\\\$\{SSAK_LEGACY_EXE_NAME\}"[\s\S]*Delete "\$\{LINK\}"/);
+  assert.match(nsh, /!macro customInstall[\s\S]*ssakRemoveLegacyShortcut "\$DESKTOP\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"[\s\S]*ssakRemoveLegacyShortcut "\$SMPROGRAMS\\\$\{SSAK_LEGACY_SHORTCUT_NAME\}\.lnk"/);
+  assert.match(nsh, /!macro customInstall[\s\S]*ssakRepointShortcut "\$DESKTOP\\\$\{SSAK_PRODUCT_NAME\}\.lnk" "\$INSTDIR\\\$\{SSAK_LEGACY_EXE_NAME\}"[\s\S]*ssakRepointShortcut "\$SMPROGRAMS\\\$\{SSAK_PRODUCT_NAME\}\.lnk"/);
+  assert.match(nsh, /!macro ssakDeleteOldExeIfOurs FILE[\s\S]*ssakReadProductName "\$\{FILE\}"[\s\S]*\$R9 == "\$\{SSAK_PRODUCT_NAME\}"[\s\S]*\$R9 == "\$\{SSAK_LEGACY_PRODUCT_NAME\}"[\s\S]*Delete "\$\{FILE\}"/);
+  assert.match(nsh, /!define SSAK_LEGACY_EXE_NAME "싹싹김치 플레이어\.exe"/);
+  assert.match(nsh, /!define SSAK_LEGACY_UNINSTALL_NAME "Uninstall 싹싹김치 플레이어\.exe"/);
   for (const ext of ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg']) {
     assert.match(nsh, new RegExp(`!insertmacro ssakRegisterOpenWith "${ext}"`));
     assert.match(nsh, new RegExp(`!insertmacro ssakUnregisterOpenWith "${ext}"`));
   }
   assert.doesNotMatch(nsh, /WriteRegStr\s+SHELL_CONTEXT\s+"Software\\Classes\\\.\$\{EXT\}"/);
+  // 경로를 따옴표 없는 명령 문자열에 이어 붙여 실행하지 않는다.
+  assert.doesNotMatch(nsh, /^\s*(Exec|ExecWait|ExecShell)\b/im);
   const template = fs.readFileSync(path.join(root, 'node_modules/app-builder-lib/templates/nsis/uninstaller.nsh'), 'utf8');
   // 이 매크로가 있으면 기본 동작(RMDir /r $INSTDIR)은 !else 쪽이라 컴파일되지 않는다.
   assert.match(template, /!ifmacrodef customRemoveFiles\s+!insertmacro customRemoveFiles\s+!else[\s\S]*RMDir \/r \$INSTDIR\s+!endif/);
@@ -264,6 +274,166 @@ SectionEnd
     corrupt: '0',
     folder: '0',
     missing: '0',
+  });
+});
+
+test('옛 이름 정리: 우리 옛 실행 파일만 지우고, 옛 실행 파일을 가리키는 바로가기만 새 실행 파일로 바꾼다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
+  const work = temp(t);
+  const nsisDir = path.dirname(path.dirname(makensis));
+  const resourcesDir = path.join(process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache', 'nsis', 'nsis-resources-3.4.1', 'plugins', 'x86-unicode');
+  const app = path.join(work, 'app');
+  fs.mkdirSync(app);
+  const nsh = path.join(work, 'app-files.nsh');
+  fs.writeFileSync(nsh, String.fromCharCode(0xfeff) + renderAppFilesNsh(app, PRODUCT));
+  const ourExe = path.join(app, `${PRODUCT}.exe`);
+  put(app, [`${PRODUCT}.exe`]);
+
+  const stub = (name, productName) => {
+    const out = path.join(work, name);
+    const lines = [
+      'Unicode true',
+      `Name "stub"`,
+      `OutFile "${out}"`,
+      'RequestExecutionLevel user',
+      'SilentInstall silent',
+    ];
+    if (productName !== null) {
+      lines.push(
+        'VIProductVersion "0.3.1.0"',
+        `VIAddVersionKey "ProductName" "${productName}"`,
+        `VIAddVersionKey "FileDescription" "${productName}"`,
+        'VIAddVersionKey "FileVersion" "0.3.1"',
+        'VIAddVersionKey "ProductVersion" "0.3.1"',
+        'VIAddVersionKey "CompanyName" "싹싹김치"',
+        'VIAddVersionKey "LegalCopyright" "Copyright"',
+      );
+    }
+    lines.push('Section', 'SectionEnd', '');
+    execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
+      input: lines.join('\n'),
+      cwd: work,
+      env: { ...process.env, NSISDIR: nsisDir },
+    });
+    return out;
+  };
+  const place = (dirName, source, targetName) => {
+    const dir = path.join(work, dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(source, path.join(dir, targetName));
+    return path.join(dir, targetName);
+  };
+  const oursOld = place('ours-old', stub('our-old.exe', LEGACY_PRODUCT), LEGACY_EXE);
+  const oursNew = place('ours-new', stub('our-new.exe', PRODUCT), LEGACY_EXE);
+  const foreign = place('foreign', stub('foreign.exe', '다른 프로그램'), LEGACY_EXE);
+  const noVersion = place('no-version', stub('no-version.exe', null), LEGACY_EXE);
+  const oldExe = path.join(app, LEGACY_EXE);
+  fs.copyFileSync(stub('old-exe.exe', LEGACY_PRODUCT), oldExe);
+  const otherExe = path.join(work, 'other.exe');
+  fs.copyFileSync(stub('other-stub.exe', '다른 프로그램'), otherExe);
+
+  const links = path.join(work, 'links');
+  fs.mkdirSync(links);
+  const link = (name) => path.join(links, name);
+  const checker = path.join(work, 'check-legacy.exe');
+  const resultFile = path.join(work, 'result.txt');
+  const script = `
+Unicode true
+Name "checker"
+OutFile "${checker}"
+RequestExecutionLevel user
+SilentInstall silent
+!addplugindir /x86-unicode "${resourcesDir}"
+!include LogicLib.nsh
+!include FileFunc.nsh
+!define VERSION "0.3.1"
+Var appExe
+!include "${path.join(root, 'build', 'installer.nsh')}"
+!define APP_ID "com.ssaksaak.player"
+Section
+  StrCpy $appExe "${ourExe}"
+  StrCpy $INSTDIR "${app}"
+
+  CreateShortCut "${link('current-from-old.lnk')}" "${oldExe}"
+  CreateShortCut "${link('legacy-from-old.lnk')}" "${oldExe}"
+  CreateShortCut "${link('legacy-from-other.lnk')}" "${otherExe}"
+  CreateShortCut "${link('current-from-other.lnk')}" "${otherExe}"
+
+  !insertmacro ssakRepointShortcut "${link('current-from-old.lnk')}" "${oldExe}"
+  !insertmacro ssakRepointShortcut "${link('current-from-other.lnk')}" "${oldExe}"
+  Push $R8
+  StrCpy $R8 "0"
+  !insertmacro ssakRemoveLegacyShortcut "${link('legacy-from-old.lnk')}"
+  !insertmacro ssakRemoveLegacyShortcut "${link('legacy-from-other.lnk')}"
+  Pop $R8
+
+  !insertmacro ssakDeleteOldExeIfOurs "${oursOld}"
+  !insertmacro ssakDeleteOldExeIfOurs "${oursNew}"
+  !insertmacro ssakDeleteOldExeIfOurs "${foreign}"
+  !insertmacro ssakDeleteOldExeIfOurs "${noVersion}"
+
+  FileOpen $R0 "${resultFile}" w
+  !insertmacro ssakMatchShortcutTarget "${link('current-from-old.lnk')}" "${ourExe}" $R9
+  FileWrite $R0 "repointed=$R9$\\n"
+  !insertmacro ssakMatchShortcutTarget "${link('current-from-other.lnk')}" "${otherExe}" $R9
+  FileWrite $R0 "otherKept=$R9$\\n"
+  \${if} \${FileExists} "${link('legacy-from-old.lnk')}"
+    StrCpy $R9 "exists"
+  \${else}
+    StrCpy $R9 "gone"
+  \${endif}
+  FileWrite $R0 "legacyFromOld=$R9$\\n"
+  \${if} \${FileExists} "${link('legacy-from-other.lnk')}"
+    StrCpy $R9 "exists"
+  \${else}
+    StrCpy $R9 "gone"
+  \${endif}
+  FileWrite $R0 "legacyFromOther=$R9$\\n"
+  \${if} \${FileExists} "${oursOld}"
+    StrCpy $R9 "kept"
+  \${else}
+    StrCpy $R9 "deleted"
+  \${endif}
+  FileWrite $R0 "oursOld=$R9$\\n"
+  \${if} \${FileExists} "${oursNew}"
+    StrCpy $R9 "kept"
+  \${else}
+    StrCpy $R9 "deleted"
+  \${endif}
+  FileWrite $R0 "oursNew=$R9$\\n"
+  \${if} \${FileExists} "${foreign}"
+    StrCpy $R9 "kept"
+  \${else}
+    StrCpy $R9 "deleted"
+  \${endif}
+  FileWrite $R0 "foreign=$R9$\\n"
+  \${if} \${FileExists} "${noVersion}"
+    StrCpy $R9 "kept"
+  \${else}
+    StrCpy $R9 "deleted"
+  \${endif}
+  FileWrite $R0 "noVersion=$R9$\\n"
+  FileClose $R0
+SectionEnd
+`;
+  execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
+    input: script,
+    cwd: work,
+    env: { ...process.env, NSISDIR: nsisDir, SSAKSSAK_APP_FILES_NSH: nsh },
+  });
+  const run = spawnSync(checker, [], { windowsVerbatimArguments: true });
+  assert.equal(run.status, 0);
+  const actual = Object.fromEntries(
+    fs.readFileSync(resultFile, 'utf8').trim().split(/\r?\n/).map((line) => line.split('=')),
+  );
+  assert.deepEqual(actual, {
+    repointed: '1',
+    otherKept: '1',
+    legacyFromOld: 'gone',
+    legacyFromOther: 'exists',
+    oursOld: 'deleted',
+    oursNew: 'deleted',
+    foreign: 'kept',
+    noVersion: 'kept',
   });
 });
 
