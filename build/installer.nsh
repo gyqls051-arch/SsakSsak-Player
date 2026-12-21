@@ -1,9 +1,10 @@
 # 싹싹플레이어 파일 연결, 옛 이름 정리, 설치 범위 고정.
-# 설치 · 제거는 electron-builder 기본 동작(RMDir /r $INSTDIR)을 그대로 쓴다.
+# 설치 · 제거는 포장 목록(safe-install-guard.nsh)으로 확인한 파일만 지운다.
 # 파일 연결: electron-builder 의 fileAssociations 는 확장자 기본값을 덮어쓰므로 쓰지 않는다.
 # 앱 전용 ProgID(Ssgkimchi.SsakPlayer.<ext>)만 만들고 각 확장자의 OpenWithProgids 에만 등록한다.
 
 !include LogicLib.nsh
+!include "${__FILEDIR__}\safe-install-guard.nsh"
 
 # 영상 확장자 목록은 electron/media-extensions.json 에서 만든다 (scripts/nsis-video-extensions.js).
 !include "${__FILEDIR__}\video-extensions.nsh"
@@ -322,7 +323,7 @@
 
 # 옛 실행 파일이 우리 앱(제품 이름이 새 이름이거나 옛 이름)일 때만 지운다.
 # 사용자가 같은 이름으로 넣어 둔 다른 파일은 제품 이름이 달라 남는다.
-!macro ssakDeleteOldExeIfOurs FILE
+!macro ssakDeleteOldExeIfOursImpl FILE STRICT
   ${if} ${FileExists} "${FILE}"
   ${andIfNot} ${FileExists} "${FILE}\*.*"
     Push $R9
@@ -332,12 +333,28 @@
       ClearErrors
       SetFileAttributes "${FILE}" NORMAL
       Delete "${FILE}"
-      ${if} ${Errors}
-        DetailPrint "Old executable is in use, leaving it: ${FILE}"
+      ${if} ${FileExists} "${FILE}"
+        ${if} "${STRICT}" == "1"
+          ${IfNot} ${Silent}
+            MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND "예전 플레이어 제거 파일을 정리하지 못해 설치를 멈췄습니다. 백업 폴더의 restore.cmd로 되돌리거나 파일 잠금을 푼 뒤 다시 설치해 주세요." /SD IDOK
+          ${EndIf}
+          SetErrorLevel 87
+          Quit
+        ${else}
+          DetailPrint "Old executable is in use, leaving it: ${FILE}"
+        ${endif}
       ${endif}
     ${endif}
     Pop $R9
   ${endif}
+!macroend
+
+!macro ssakDeleteOldExeIfOurs FILE
+  !insertmacro ssakDeleteOldExeIfOursImpl "${FILE}" "0"
+!macroend
+
+!macro ssakDeleteOldExeIfOursStrict FILE
+  !insertmacro ssakDeleteOldExeIfOursImpl "${FILE}" "1"
 !macroend
 
 ; UAC 로 권한을 올려 실행한 설치 파일은 막는다(일반 권한에서 쓸 수 있는 HKCU 의 옛 제거기를 올라간 권한으로 돌리게 되므로).
@@ -427,6 +444,31 @@
   ClearErrors
 !macroend
 
+!macro SSAK_PRE_INSTALL_EXTRA_CHECK
+  Push $R8
+  Push $R9
+  !insertmacro ssakCheckLegacyOrigin "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakCheckLegacyOrigin "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
+  Pop $R9
+  Pop $R8
+!macroend
+
+!macro ssakCheckLegacyOrigin FILE
+  ${if} ${FileExists} "${FILE}"
+  ${andIfNot} ${FileExists} "${FILE}\*.*"
+    StrCpy $R9 ""
+    !insertmacro ssakReadProductName "${FILE}"
+    ${if} $R9 != "${SSAK_PRODUCT_NAME}"
+    ${andIf} $R9 != "${SSAK_LEGACY_PRODUCT_NAME}"
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND "예전 플레이어 파일의 출처를 확인하지 못해 설치를 멈췄습니다. 파일은 그대로 두었습니다. 지원 안내를 확인해 주세요." /SD IDOK
+      ${EndIf}
+      SetErrorLevel 87
+      Quit
+    ${endif}
+  ${endif}
+!macroend
+
 !macro customInstall
   !insertmacro ssakCleanLegacyVideoFile
 
@@ -443,13 +485,14 @@
   !insertmacro ssakRepointShortcut "$SMPROGRAMS\${SSAK_PRODUCT_NAME}.lnk" "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
 
   # 옛 실행 파일 · 옛 제거 파일은 우리 앱일 때만 지운다.
-  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
-  !insertmacro ssakDeleteOldExeIfOurs "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
+  !insertmacro ssakDeleteOldExeIfOursStrict "$INSTDIR\${SSAK_LEGACY_EXE_NAME}"
+  !insertmacro ssakDeleteOldExeIfOursStrict "$INSTDIR\${SSAK_LEGACY_UNINSTALL_NAME}"
 
   System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0x1000, 0, 0)'
 
-  ; 파일 교체가 모두 끝난 뒤, 앱을 다시 켜기(--force-run) 전에 완료 표시를 남긴다. 앱은 이 표시의 버전이 자기 버전과 같을 때만
+  ; 파일 교체와 전환 백업 마무리가 끝난 뒤에만 완료 표시를 남긴다. 앱은 이 표시의 버전이 자기 버전과 같을 때만
   ; "업데이트했어요"로 보고, 아니면 "다시 설치하기"를 보여 준다. 설치가 중간에 멈추면 이 줄까지 오지 못해 표시가 없거나 옛 버전이다.
+  !insertmacro SSAK_FINISH_TRANSITION
   Push $R9
   Delete "$INSTDIR\install-complete.txt"
   ClearErrors
