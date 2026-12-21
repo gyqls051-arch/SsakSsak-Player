@@ -9,8 +9,8 @@
 > 싹싹김치 프리웨어 라이선스의 유료 판매 · 재배포 제한은 **앱 자체 코드에만** 적용되며, 이 두 구성 요소에는 적용되지 않습니다.
 > mpv 와 FFmpeg 는 각 라이선스가 허용하는 대로 (유료 배포를 포함해) 자유롭게 복제 · 수정 · 재배포할 수 있습니다.
 
-> **대응 소스**: 번들된 mpv · FFmpeg 의 소스 묶음(`ssak-player-0.3.1-source-*.tar`)은 동일한 바이너리를 번들한 [v0.3.1 릴리스](https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/v0.3.1)에 있습니다.
-> https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/v0.3.1
+> **대응 소스**: 번들된 mpv · FFmpeg 의 소스 묶음(`ssak-player-0.3.1-source-*.tar`)은 [공개 소스 전용 릴리스](https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/sources-v0.3.1-0.3.3)에 있습니다.
+> https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/sources-v0.3.1-0.3.3
 
 ---
 
@@ -166,7 +166,7 @@ Electron에 번들된 Chromium은 다음 라이선스를 따릅니다:
 |---|---|---|
 | 라이선스 전문 동봉 | GPLv3 §4 · LGPLv3 §4(b) | 설치 폴더 `resources/bin/` 에 포함 |
 | 구성 요소 · 버전 · 해시 고지 | GPLv3 §4 · LGPLv3 §4(a) | 이 문서 |
-| 실행 파일을 받는 곳에서 **완전한 대응 소스를 추가 비용 없이 같은 방식으로** 받게 하고, 실행 파일을 제공하는 동안 유지 | GPLv3 §6(d) | [v0.3.1 릴리스](https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/v0.3.1)의 `ssak-player-0.3.1-source-*.tar` |
+| 실행 파일을 받는 곳에서 **완전한 대응 소스를 추가 비용 없이 같은 방식으로** 받게 하고, 실행 파일을 제공하는 동안 유지 | GPLv3 §6(d) | [공개 소스 전용 릴리스](https://github.com/gyqls051-arch/SsakSsak-Player/releases/tag/sources-v0.3.1-0.3.3)의 `ssak-player-0.3.1-source-*.tar` |
 
 - 대응 소스는 배포자가 직접 올리거나 다른 서버에 둘 수 있지만, 어느 쪽이든 계속 받을 수 있게 할 책임은 배포자에게 있습니다.
 - GitHub 가 자동으로 붙이는 "Source code" 압축 파일에는 이 앱의 저장소만 들어 있습니다. mpv · FFmpeg 의 대응 소스가 **아닙니다**.
