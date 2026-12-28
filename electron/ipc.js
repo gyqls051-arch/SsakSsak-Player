@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const state = require('./state.js');
-const { runFfprobe } = require('./ffprobe.js');
+const { hasPicture, runFfprobe } = require('./ffprobe.js');
 const { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
 const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
@@ -304,17 +304,33 @@ function runExport(target, run) {
   });
 }
 
-async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label) {
+/**
+ * ffmpeg 는 구간에 영상을 한 장면도 담지 못해도 성공으로 끝난다(구간이 영상 끝을 지났거나, ts · mts 처럼
+ * 앞 키프레임으로 돌아가지 못하는 형식의 짧은 구간). 소리만 남은 파일을 저장했다고 알리지 않게 막는다.
+ */
+async function assertHasPicture(input, output, progress) {
+  const ffprobeBin = resolveBinary('ffprobe.exe');
+  if (!ffprobeBin || !progress.includes('progress=end') || /^frame=\s*[1-9]/m.test(progress)) return;
+  // 그대로 복사할 때는 ffmpeg 가 장면 수를 알려 주지 않을 수 있어 결과 파일을 직접 본다.
+  if (!/^frame=/m.test(progress) && (await hasPicture(ffprobeBin, output).catch(() => true))) return;
+  if (await hasPicture(ffprobeBin, input).catch(() => false)) {
+    throw new Error('이 구간에는 저장할 수 있는 영상 장면이 없습니다. 구간을 더 길게 잡거나 재인코딩으로 내보내 주세요');
+  }
+}
+
+async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label, input) {
   if (state.isQuitting) throw new Error('앱 종료 중에는 새 작업을 시작할 수 없습니다');
   const tempPath = createTempPath(target.path);
   try {
+    let progress = '';
     await new Promise((resolve, reject) => {
       const proc = spawnTracked(
         ffmpegBin,
-        argsForOutput(tempPath),
-        { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
+        ['-progress', 'pipe:1', ...argsForOutput(tempPath)],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
         CLIP_TIMEOUT_MS,
       );
+      proc.stdout.on('data', (chunk) => { progress = (progress + chunk.toString('utf8')).slice(-4_096); });
       let stderr = '';
       let settled = false;
       const rejectOnce = (error) => {
@@ -340,6 +356,8 @@ async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label) {
         }
       });
     });
+    await assertHasPicture(input, tempPath, progress);
+    if (state.isQuitting) throw new Error('앱 종료 중이라 저장을 중단했습니다');
     return recordGeneratedPath(await commitOutput(tempPath, target));
   } catch (error) {
     await fs.promises.unlink(tempPath).catch(() => {});
@@ -1026,7 +1044,7 @@ function registerIpc() {
       '-c', 'copy',
       '-avoid_negative_ts', 'make_zero',
       tempPath,
-    ], target, 'ffmpeg clip'));
+    ], target, 'ffmpeg clip', safeInput));
   });
 
   // ---------- Clip export (re-encode, frame-accurate) ----------
@@ -1052,7 +1070,7 @@ function registerIpc() {
         '-b:a', '192k',
         '-movflags', '+faststart',
         tempPath,
-      ], target, 'ffmpeg export');
+      ], target, 'ffmpeg export', safeInput);
     });
   });
 
@@ -1086,7 +1104,7 @@ function registerIpc() {
             `fps=${fps},scale=${width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3`,
           ]),
       tempPath,
-    ], target, 'ffmpeg gif'));
+    ], target, 'ffmpeg gif', safeInput));
   });
 
   // ---------- Preview (seekbar hover thumbnail + waveform) ----------

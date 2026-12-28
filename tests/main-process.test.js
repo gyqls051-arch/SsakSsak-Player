@@ -797,3 +797,29 @@ test('화면 크기: 긴 변을 기준으로 줄여 세로 영상도 줄어들�
     "scale='if(gte(iw,ih),max(2,trunc(min(1280,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(1280,ih)/2)*2))':flags=lanczos",
   );
 });
+
+test('구간 저장: 영상이 있는 원본인데 결과에 장면이 하나도 없으면 저장했다고 하지 않는다', async () => {
+  // [작업, ffmpeg 가 알린 장면 수(그대로 복사하면 없을 수 있다), 결과에 장면이 있나, 원본에 장면이 있나, 저장되나]
+  const cases = [
+    ['clip:extract', '', false, true, false],
+    ['clip:export', 'frame=0\n', false, true, false],
+    ['clip:extract', '', true, true, true],
+    ['clip:extract', '', false, false, true], // 소리만 있는 원본
+    ['clip:export', 'frame=0\nprogress=continue\nframe=25\n', true, true, true],
+  ];
+  for (const [channel, frames, inOutput, inInput, saved] of cases) {
+    const w = workspace();
+    dialog.savePath = w.output;
+    const output = await call('dialog:saveFile');
+    ff.work = (args) => {
+      const probing = args.includes('-show_entries');
+      const found = args.at(-1) === w.input ? inInput : inOutput;
+      const text = probing ? JSON.stringify({ packets: found ? [{ size: '1' }] : [] }) : `${frames}progress=end\n`;
+      ff.procs.at(-1).stdout.emit('data', Buffer.from(text));
+    };
+    const running = call(channel, { input: w.input, output, start: 0, end: 1 });
+    if (saved) assert.equal((await running).path, w.output);
+    else await assert.rejects(running, /영상 장면이 없습니다/);
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), saved ? ['결과.mp4', '원본.mp4'] : ['원본.mp4']);
+  }
+});
