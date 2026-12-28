@@ -893,3 +893,31 @@ test('무손실 잘라내기: 영상을 소리 파일로 저장할 때는 장면
     assert.deepEqual(result, { path: output, renamed: false }, ext);
   }
 });
+
+test('무손실 잘라내기: 저장 형식이 담지 못하는 트랙이 있으면 트랙을 줄여 저장하고, 다른 오류는 되풀이하지 않는다', async () => {
+  const all = ['0:V?', '0:a?', '0:s?'];
+  const first = ['0:V?', '0:a:0?'];
+  const header = '[out#0/mp4] Could not write header (incorrect codec parameters ?): Invalid argument\n';
+  // [실패하는 횟수, ffmpeg 의 오류, 시도한 트랙, 저장되나]
+  const cases = [
+    [1, header, [all, first], true],
+    [2, header, [all, first, []], true],
+    [3, header, [all, first, []], false],
+    [1, 'No space left on device\n', [all], false],
+  ];
+  for (const [failures, message, tried, saved] of cases) {
+    const w = workspace();
+    dialog.savePath = w.output;
+    const output = await call('dialog:saveFile');
+    ff.work = () => {
+      if (ff.calls.length > failures) return true;
+      ff.procs.at(-1).stderr.emit('data', Buffer.from(message));
+      return false;
+    };
+    const running = call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+    if (saved) assert.deepEqual(await running, { path: w.output, renamed: false });
+    else await assert.rejects(running, /ffmpeg clip exited 1/);
+    assert.deepEqual(ff.calls.map((args) => args.filter((_, i) => args[i - 1] === '-map')), tried);
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), saved ? ['결과.mp4', '원본.mp4'] : ['원본.mp4']);
+  }
+});
