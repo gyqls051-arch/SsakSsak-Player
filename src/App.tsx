@@ -70,7 +70,8 @@ function buildNotesContent(format: NoteExportFormat, notes: Note[]): string {
       const text = (n.text || '').replace(/"/g, '""');
       rows.push(`${n.time.toFixed(3)},${formatTime(n.time)},${n.frame ?? ''},"${text}"`);
     }
-    return rows.join('\r\n');
+    // 엑셀이 한글을 UTF-8 로 읽게 BOM 을 붙인다.
+    return `\uFEFF${rows.join('\r\n')}`;
   }
   if (format === 'srt') {
     return notes
