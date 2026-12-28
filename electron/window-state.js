@@ -16,6 +16,16 @@ function visibleOnDisplay(bounds, display) {
   return width >= Math.min(100, bounds.width) && height >= Math.min(100, bounds.height);
 }
 
+const TITLEBAR_HEIGHT = 52;
+
+function titleOnDisplay(bounds, display) {
+  const area = display?.workArea || display?.bounds;
+  if (!area) return false;
+  const width = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+  const height = Math.min(bounds.y + TITLEBAR_HEIGHT, area.y + area.height) - Math.max(bounds.y, area.y);
+  return width > 0 && height >= 8;
+}
+
 function validateWindowState(raw, displays, { minWidth = 720, minHeight = 480 } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const width = finiteNumber(raw.width);
@@ -31,6 +41,8 @@ function validateWindowState(raw, displays, { minWidth = 720, minHeight = 480 } 
   };
   if (bounds.width < minWidth || bounds.height < minHeight || bounds.width > 10_000 || bounds.height > 10_000) return null;
   if (!Array.isArray(displays) || !displays.some((display) => visibleOnDisplay(bounds, display))) return null;
+  // 위쪽 모니터를 뺀 뒤 제목 줄만 화면 밖에 남으면 창을 끌어 내릴 수 없다.
+  if (!displays.some((display) => titleOnDisplay(bounds, display))) return null;
   return { ...bounds, maximized: raw.maximized === true };
 }
 
