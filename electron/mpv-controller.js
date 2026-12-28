@@ -8,6 +8,12 @@ const START_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
 /** 식별값이 이 안에 나오면 파일 이름과 함께 알리고, 늦으면 재생부터 시작한다. */
 const IDENTITY_GRACE_MS = 150;
+/**
+ * 키프레임 위치가 적혀 있지 않은 형식. 그대로 두면 mpv 가 고른 위치보다 뒤의 키프레임에 멈추고, 뒤로 가기가 제자리에
+ * 머문다. 이만큼 앞에서부터 풀어 정확한 위치를 찾게 한다.
+ */
+const UNINDEXED_EXTS = new Set(['.ts', '.mts', '.m2ts', '.mpg', '.mpeg']);
+const UNINDEXED_SEEK_BACK_SEC = 5;
 const QUIT_TIMEOUT_MS = 2_000;
 const KILL_TIMEOUT_MS = 2_000;
 
@@ -150,6 +156,8 @@ class MpvController {
     this.nextLoadId = 0;
     this.activeLoadId = 0;
     this.eofReached = false;
+    /** mpv 에 정해 둔 hr-seek-demuxer-offset (초). */
+    this.seekBack = 0;
     /** 지금 파일의 식별값을 읽는 작업. 다른 파일을 열거나 끝낼 때 취소한다. */
     this.identity = null;
     this.lastStatus = {
@@ -221,6 +229,7 @@ class MpvController {
           // node-mpv observes some properties itself; duplicate observation is harmless.
         }
       }
+      this.seekBack = 0; // 새로 띄운 mpv 는 기본값에서 시작한다
       this.started = true;
     } catch (error) {
       if (this.mpv === mpv) this.mpv = null;
@@ -374,12 +383,22 @@ class MpvController {
     this._emit();
 
     try {
+      const seekBack = UNINDEXED_EXTS.has(path.extname(filePath).toLowerCase()) ? UNINDEXED_SEEK_BACK_SEC : 0;
+      if (seekBack !== this.seekBack) {
+        // mpv 는 받은 순서대로 처리하므로 기다리지 않는다. 실패해도 재생은 된다.
+        Promise.resolve(mpv.setProperty('hr-seek-demuxer-offset', seekBack)).catch(() => {});
+        this.seekBack = seekBack;
+      }
       // node-mpv resolves load() only after mpv emits start-file + file-loaded.
-      await withTimeout(
-        mpv.load(filePath, 'replace'),
-        LOAD_TIMEOUT_MS,
-        '영상 로드 시간이 초과되었습니다',
-      );
+      let answered = false;
+      const done = () => { answered = true; };
+      const load = mpv.load(filePath, 'replace');
+      load.then(done, done);
+      await withTimeout(load, LOAD_TIMEOUT_MS, '영상 로드 시간이 초과되었습니다').catch((error) => {
+        // 느린 드라이브가 뒤늦게 응답하면 실패를 안내한 뒤에 화면 없이 소리만 나오므로 열기를 거둔다.
+        if (!answered) Promise.resolve().then(() => mpv.stop()).catch(() => {});
+        throw error;
+      });
       if (this.disposed || this.mpv !== mpv) throw new Error('영상 로드가 취소되었습니다');
 
       // A newer request may already be waiting. Do not publish or post-process

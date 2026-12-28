@@ -196,6 +196,7 @@ test('무손실 잘라내기: 지원하는 영상 형식은 모두 원본과 같
     assert.deepEqual(result, { path: output, renamed: false }, ext);
     const args = ff.calls.at(-1);
     assert.equal(args[args.indexOf('-c') + 1], 'copy');
+    assert.deepEqual(args.filter((_, i) => args[i - 1] === '-map'), ['0:V?', '0:a?', '0:s?'], '모든 트랙을 담는다');
     assert.equal(path.extname(args.at(-1)), `.${ext}`, '임시 파일의 확장자가 저장 형식을 정한다');
   }
 
@@ -787,4 +788,136 @@ test('목표 용량 계획: 길이에 맞춰 화면 크기와 프레임 수를 �
   while ((next = planRetry(next, 100 * MB, 25 * MB))) steps += 1;
   assert.ok(steps > 0 && steps < 5);
   assert.throws(() => plan(0), /영상 길이가 없습니다/);
+});
+
+test('화면 크기: 긴 변을 기준으로 줄여 세로 영상도 줄어들고, 가로 영상의 기준은 그대로다', () => {
+  const { scaleFilter } = require('../electron/transcode.js');
+  assert.equal(
+    scaleFilter(1280),
+    "scale='if(gte(iw,ih),max(2,trunc(min(1280,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(1280,ih)/2)*2))':flags=lanczos",
+  );
+});
+
+test('구간 저장: 영상이 있는 원본인데 결과에 장면이 하나도 없으면 저장했다고 하지 않는다', async () => {
+  // [작업, ffmpeg 가 알린 장면 수(그대로 복사하면 없을 수 있다), 결과에 장면이 있나, 원본에 장면이 있나, 저장되나]
+  const cases = [
+    ['clip:extract', '', false, true, false],
+    ['clip:export', 'frame=0\n', false, true, false],
+    ['clip:extract', '', true, true, true],
+    ['clip:extract', '', false, false, true], // 소리만 있는 원본
+    ['clip:export', 'frame=0\nprogress=continue\nframe=25\n', true, true, true],
+  ];
+  for (const [channel, frames, inOutput, inInput, saved] of cases) {
+    const w = workspace();
+    dialog.savePath = w.output;
+    const output = await call('dialog:saveFile');
+    ff.work = (args) => {
+      const probing = args.includes('-show_entries');
+      const found = args.at(-1) === w.input ? inInput : inOutput;
+      const text = probing ? JSON.stringify({ packets: found ? [{ size: '1' }] : [] }) : `${frames}progress=end\n`;
+      ff.procs.at(-1).stdout.emit('data', Buffer.from(text));
+    };
+    const running = call(channel, { input: w.input, output, start: 0, end: 1 });
+    if (saved) assert.equal((await running).path, w.output);
+    else await assert.rejects(running, /영상 장면이 없습니다/);
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), saved ? ['결과.mp4', '원본.mp4'] : ['원본.mp4']);
+  }
+});
+
+test('재인코딩: 홀수 크기는 짝수로 맞추고, 10비트 · 4:4:4 원본도 흔한 8비트 형식으로 만든다', async () => {
+  const filterOf = (args) => args[args.lastIndexOf('-vf') + 1];
+  const even = 'crop=trunc(iw/2)*2:trunc(ih/2)*2';
+  for (const presetKey of ['youtube-1080p', 'preview-720p', 'discord-8mb', 'bitrate-half']) {
+    const w = workspace();
+    dialog.answers = [0];
+    await call('transcode:start', { input: w.input, output: w.output, presetKey, duration: 1, inputBitrate: 1_000_000 });
+    const filter = filterOf(ff.calls.at(-1));
+    assert.ok(filter.endsWith(',format=yuv420p|nv12'), presetKey);
+    assert.ok(filter.includes('trunc(') && (presetKey !== 'bitrate-half' || filter.startsWith(even)), presetKey);
+  }
+  const w = workspace();
+  dialog.savePath = w.output;
+  await call('clip:export', { input: w.input, output: await call('dialog:saveFile'), start: 0, end: 1 });
+  const args = ff.calls.at(-1);
+  assert.equal(filterOf(args), even);
+  assert.equal(args[args.indexOf('-pix_fmt') + 1], 'yuv420p');
+});
+
+test('변환 이름을 직접 적을 때 Windows 에서 쓸 수 없는 이름은 변환하기 전에 거부한다', async () => {
+  for (const name of ['회의 10:30.mp4', '정말?.mp4', 'a|b.mp4', '별*.mp4', 'nul.mp4', 'COM1.mp4']) {
+    const w = workspace();
+    dialog.answers = [0];
+    const output = `${w.dir}${path.sep}${name}`;
+    await assert.rejects(
+      call('transcode:start', { input: w.input, output, presetKey: 'youtube-1080p' }),
+      /파일 이름에 쓸 수 없는/,
+      name,
+    );
+    assert.equal(ff.calls.length, 0);
+    assert.deepEqual(fs.readdirSync(w.dir), ['원본.mp4']);
+  }
+  const w = workspace();
+  w.output = path.join(w.dir, 'console 회의 (1) [끝].mp4');
+  dialog.answers = [0];
+  assert.equal((await start(w)).output, w.output);
+});
+
+test('느린 드라이브: 여는 시간이 지나 실패로 알렸으면 mpv 가 뒤늦게 재생하지 않게 열기를 거둔다', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const open = async (load) => {
+    const calls = [];
+    const controller = new MpvController({ mpvBinary: 'mpv.exe' });
+    controller.started = true;
+    controller.mpv = { load: () => { calls.push('load'); return load(); }, stop: async () => { calls.push('stop'); } };
+    const opened = assert.rejects(controller.open('D:\\영상.mp4'));
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(20_000);
+    await opened;
+    return calls;
+  };
+  assert.deepEqual(await open(() => new Promise(() => {})), ['load', 'stop']);
+  assert.deepEqual(await open(() => Promise.reject(new Error('손상'))), ['load'], '바로 실패한 열기는 거둘 것이 없다');
+});
+
+test('무손실 잘라내기: 영상을 소리 파일로 저장할 때는 장면이 없어도 저장한다', async () => {
+  for (const ext of ['.aac', '.wav', '.mp3', '.m4a']) {
+    const w = workspace();
+    dialog.savePath = path.join(w.dir, `소리${ext}`);
+    const output = await call('dialog:saveFile');
+    ff.work = (args) => {
+      const packets = args.at(-1) === w.input ? [{ size: '1' }] : [];
+      const text = args.includes('-show_entries') ? JSON.stringify({ packets }) : 'progress=end\n';
+      ff.procs.at(-1).stdout.emit('data', Buffer.from(text));
+    };
+    const result = await call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+    assert.deepEqual(result, { path: output, renamed: false }, ext);
+  }
+});
+
+test('무손실 잘라내기: 저장 형식이 담지 못하는 트랙이 있으면 트랙을 줄여 저장하고, 다른 오류는 되풀이하지 않는다', async () => {
+  const all = ['0:V?', '0:a?', '0:s?'];
+  const first = ['0:V?', '0:a:0?'];
+  const header = '[out#0/mp4] Could not write header (incorrect codec parameters ?): Invalid argument\n';
+  // [실패하는 횟수, ffmpeg 의 오류, 시도한 트랙, 저장되나]
+  const cases = [
+    [1, header, [all, first], true],
+    [2, header, [all, first, []], true],
+    [3, header, [all, first, []], false],
+    [1, 'No space left on device\n', [all], false],
+  ];
+  for (const [failures, message, tried, saved] of cases) {
+    const w = workspace();
+    dialog.savePath = w.output;
+    const output = await call('dialog:saveFile');
+    ff.work = () => {
+      if (ff.calls.length > failures) return true;
+      ff.procs.at(-1).stderr.emit('data', Buffer.from(message));
+      return false;
+    };
+    const running = call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+    if (saved) assert.deepEqual(await running, { path: w.output, renamed: false });
+    else await assert.rejects(running, /ffmpeg clip exited 1/);
+    assert.deepEqual(ff.calls.map((args) => args.filter((_, i) => args[i - 1] === '-map')), tried);
+    assert.deepEqual(fs.readdirSync(w.dir).sort(), saved ? ['결과.mp4', '원본.mp4'] : ['원본.mp4']);
+  }
 });

@@ -50,7 +50,7 @@ function boot(filename = 'a.mp4') {
     listeners.keydown({ target, key, code, preventDefault: () => {} });
     return calls.join();
   };
-  return { press, calls, click: (target, detail) => listeners.click({ target, detail }) };
+  return { press, calls, click: (target, detail) => listeners.click({ target, detail }), fire: (type, target) => listeners[type]({ target }) };
 }
 
 const LETTERS = [['m', 'KeyM', 'mute'], ['f', 'KeyF', 'fullscreen'], ['s', 'KeyS', 'capture'], ['n', 'KeyN', 'note'], ['i', 'KeyI', 'in'], ['o', 'KeyO', 'out']];
@@ -99,5 +99,31 @@ test('포커스: 마우스로 누른 단추만 포커스를 놓고, 키보드로
   assert.equal(keyboard.blurred, 0);
   const inDialog = new FakeElement('button', { parent: new FakeElement('div', { role: 'dialog' }) });
   click(inDialog, 1);
+  assert.equal(inDialog.blurred, 0);
+});
+
+test('포커스: 마우스로 만진 음량 막대 · 배속 상자 · 진행 막대는 포커스를 놓고, 키보드로 옮겨 온 것과 창 안의 것은 그대로 둔다', async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const { fire } = boot();
+  for (const bar of [new FakeElement('input[type="range"]'), new FakeElement('div', { role: 'slider' })]) {
+    fire('pointerdown', bar);
+    fire('change', bar);
+    assert.equal(bar.blurred, 0, '끄는 동안에는 놓지 않는다');
+    fire('pointerup', new FakeElement('div')); // 막대 밖에서 손을 떼도 놓는다
+    await settle();
+    assert.equal(bar.blurred, 1);
+  }
+  const select = new FakeElement('select');
+  fire('pointerdown', select);
+  fire('pointerup', select);
+  await settle();
+  assert.equal(select.blurred, 0, '목록이 열려 있는 동안에는 놓지 않는다');
+  fire('change', select);
+  assert.equal(select.blurred, 1);
+  fire('change', select); // 다음 변경은 키보드로 한 것
+  assert.equal(select.blurred, 1);
+  const inDialog = new FakeElement('select', { parent: new FakeElement('div', { role: 'dialog' }) });
+  fire('pointerdown', inDialog);
+  fire('change', inDialog);
   assert.equal(inDialog.blurred, 0);
 });

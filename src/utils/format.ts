@@ -19,10 +19,12 @@ export function formatTimeForFilename(seconds: number): string {
 
 export function formatTimeMs(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '00:00.000';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  const ms = Math.floor((seconds % 1) * 1000);
+  // 12.7 이 12.699 로 보이지 않게 밀리초로 반올림한 뒤 나눈다.
+  const total = Math.round(seconds * 1000);
+  const h = Math.floor(total / 3_600_000);
+  const m = Math.floor((total % 3_600_000) / 60_000);
+  const s = Math.floor((total % 60_000) / 1000);
+  const ms = total % 1000;
   const pad = (n: number, w = 2) => n.toString().padStart(w, '0');
   const base = h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
   return `${base}.${pad(ms, 3)}`;

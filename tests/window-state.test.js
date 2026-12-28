@@ -44,3 +44,12 @@ test('창 상태: 손상된 파일은 무시하고 저장은 임시 파일을 �
   });
   assert.equal(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')).length, 0);
 });
+
+test('창 상태: 위쪽 모니터를 빼서 제목 줄이 화면 밖에 남는 위치는 복원하지 않는다', () => {
+  const saved = { x: 100, y: -690, width: 1280, height: 800 };
+  const upper = { workArea: { x: 0, y: -1080, width: 1920, height: 1040 } };
+  assert.equal(validateWindowState(saved, displays), null);
+  assert.ok(validateWindowState(saved, [...displays, upper]), '위쪽 모니터가 있으면 그대로 연다');
+  assert.ok(validateWindowState({ ...saved, y: -8 }, displays));
+  assert.ok(validateWindowState({ ...saved, y: -70 }, [...displays, upper]), '두 모니터에 걸친 창');
+});

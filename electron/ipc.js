@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 const state = require('./state.js');
-const { runFfprobe } = require('./ffprobe.js');
-const { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
+const { hasPicture, runFfprobe } = require('./ffprobe.js');
+const { EVEN_SIZE, TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
 const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
 const { sendReport } = require('./report-link.js');
@@ -26,7 +26,7 @@ const {
 } = require('./update-prefs.js');
 const { compareMedia, mediaIdentity } = require('./media-identity.js');
 const { getDoubleClickTime } = require('./system-prefs.js');
-const { video: VIDEO_EXTS } = require('./media-extensions.json');
+const { video: VIDEO_EXTS, audio: AUDIO_EXTS } = require('./media-extensions.json');
 const SUBTITLE_ENCODINGS = require('./subtitle-encodings.json');
 const {
   resolveBinary,
@@ -74,6 +74,19 @@ function clipCopyExts(input) {
   const ext = path.extname(String(input ?? '')).toLowerCase();
   return VIDEO_EXTS.includes(ext.slice(1)) ? new Set([...ALLOWED_OUTPUT_EXTS, ext]) : ALLOWED_OUTPUT_EXTS;
 }
+// 영상과 오디오 트랙을 모두 담는다. 자막은 같은 형식으로 저장할 때만 그대로 옮길 수 있다.
+// (-map 이 없으면 ffmpeg 가 종류마다 한 트랙만 고른다. V 는 표지 그림을 뺀 영상이다.)
+// 소리 파일(.aac · .wav 등)로 저장할 때는 담을 수 있는 트랙을 ffmpeg 가 고르게 둔다.
+// 저장 형식이 담지 못하는 트랙이 섞여 있으면 첫 소리 트랙만, 그것도 안 되면 ffmpeg 가 고른 트랙만 담는다.
+function clipCopyMaps(input, output) {
+  const extOf = (file) => path.extname(file).toLowerCase();
+  if (!VIDEO_EXTS.includes(extOf(output).slice(1))) return [[]];
+  return [
+    ['-map', '0:V?', '-map', '0:a?', ...(extOf(input) === extOf(output) ? ['-map', '0:s?'] : [])],
+    ['-map', '0:V?', '-map', '0:a:0?'],
+    [],
+  ];
+}
 const MAX_CAPTURE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_FFMPEG_STDERR_BYTES = 256 * 1024;
 const CLIP_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -91,6 +104,17 @@ function isPathUnderApprovedDir(pathKeyValue) {
 function assertOutputExt(resolved, allowedExts) {
   const ext = path.extname(resolved).toLowerCase();
   if (!allowedExts.has(ext)) throw new Error(`허용되지 않은 출력 형식입니다: ${ext || '(확장자 없음)'}`);
+}
+
+/**
+ * 직접 적은 파일 이름이 Windows 에서 쓸 수 있는 이름인지. 저장은 변환이 다 끝난 뒤에 하므로 미리 막는다.
+ * 특히 ':' 뒤는 숨은 스트림 이름이 되어, 저장했다고 나오지만 빈 파일만 보인다.
+ */
+function assertFileName(name) {
+  // eslint-disable-next-line no-control-regex -- 제어문자가 섞인 이름을 거부하는 것이 목적
+  if (/[<>:"/\\|?*\x00-\x1f]/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)\s*(?:\.|$)/i.test(name)) {
+    throw new Error('파일 이름에 쓸 수 없는 글자나 이름이 있습니다. < > : " / \\ | ? * 를 빼고 다시 적어 주세요');
+  }
 }
 
 /**
@@ -296,17 +320,34 @@ function runExport(target, run) {
   });
 }
 
-async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label) {
+/**
+ * ffmpeg 는 구간에 영상을 한 장면도 담지 못해도 성공으로 끝난다(구간이 영상 끝을 지났거나, ts · mts 처럼
+ * 앞 키프레임으로 돌아가지 못하는 형식의 짧은 구간). 소리만 남은 파일을 저장했다고 알리지 않게 막는다.
+ */
+async function assertHasPicture(input, output, progress) {
+  if (AUDIO_EXTS.includes(path.extname(output).toLowerCase().slice(1))) return; // 소리 파일에는 장면이 없는 것이 맞다
+  const ffprobeBin = resolveBinary('ffprobe.exe');
+  if (!ffprobeBin || !progress.includes('progress=end') || /^frame=\s*[1-9]/m.test(progress)) return;
+  // 그대로 복사할 때는 ffmpeg 가 장면 수를 알려 주지 않을 수 있어 결과 파일을 직접 본다.
+  if (!/^frame=/m.test(progress) && (await hasPicture(ffprobeBin, output).catch(() => true))) return;
+  if (await hasPicture(ffprobeBin, input).catch(() => false)) {
+    throw new Error('이 구간에는 저장할 수 있는 영상 장면이 없습니다. 구간을 더 길게 잡거나 재인코딩으로 내보내 주세요');
+  }
+}
+
+async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label, input) {
   if (state.isQuitting) throw new Error('앱 종료 중에는 새 작업을 시작할 수 없습니다');
   const tempPath = createTempPath(target.path);
   try {
+    let progress = '';
     await new Promise((resolve, reject) => {
       const proc = spawnTracked(
         ffmpegBin,
-        argsForOutput(tempPath),
-        { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
+        ['-progress', 'pipe:1', ...argsForOutput(tempPath)],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
         CLIP_TIMEOUT_MS,
       );
+      proc.stdout.on('data', (chunk) => { progress = (progress + chunk.toString('utf8')).slice(-4_096); });
       let stderr = '';
       let settled = false;
       const rejectOnce = (error) => {
@@ -328,10 +369,14 @@ async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label) {
           settled = true;
           resolve();
         } else {
-          rejectOnce(new Error(`${label} exited ${code}: ${stderr.trim().slice(-500)}`));
+          const error = new Error(`${label} exited ${code}: ${stderr.trim().slice(-500)}`);
+          error.unsupportedTracks = stderr.includes('Could not write header'); // 아직 아무것도 저장하기 전이다
+          rejectOnce(error);
         }
       });
     });
+    await assertHasPicture(input, tempPath, progress);
+    if (state.isQuitting) throw new Error('앱 종료 중이라 저장을 중단했습니다');
     return recordGeneratedPath(await commitOutput(tempPath, target));
   } catch (error) {
     await fs.promises.unlink(tempPath).catch(() => {});
@@ -913,6 +958,7 @@ function registerIpc() {
     const ffmpegBin = resolveBinary('ffmpeg.exe');
     if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
     if (!params.input || !params.output || !params.presetKey) throw new Error('필수 파라미터 누락');
+    assertFileName(path.basename(params.output));
     const safeInput = validateMediaInput(params.input);
     assertNotSource(safeInput, params.output);
     const target = await confirmOutputTarget(params.output);
@@ -1007,17 +1053,29 @@ function registerIpc() {
   secureHandle('clip:extract', async (_evt, params) => {
     const { ffmpegBin, safeInput, target, start, end } = prepareClip(params, clipCopyExts(params?.input));
 
-    return runExport(target, () => runFfmpegAtomic(ffmpegBin, (tempPath) => [
+    const extract = (maps) => runFfmpegAtomic(ffmpegBin, (tempPath) => [
       '-y',
       '-loglevel', 'error',
       ...FF_PROTOCOL_WHITELIST,
       '-ss', start.toFixed(3),
       '-to', end.toFixed(3),
       '-i', safeInput,
+      ...maps,
       '-c', 'copy',
       '-avoid_negative_ts', 'make_zero',
       tempPath,
-    ], target, 'ffmpeg clip'));
+    ], target, 'ffmpeg clip', safeInput);
+
+    return runExport(target, async () => {
+      const choices = clipCopyMaps(safeInput, target.path);
+      for (;;) {
+        try {
+          return await extract(choices.shift());
+        } catch (error) {
+          if (!error.unsupportedTracks || choices.length === 0) throw error;
+        }
+      }
+    });
   });
 
   // ---------- Clip export (re-encode, frame-accurate) ----------
@@ -1036,6 +1094,7 @@ function registerIpc() {
         '-ss', start.toFixed(3),
         '-i', safeInput,
         '-t', dur.toFixed(3),
+        '-vf', EVEN_SIZE,
         '-c:v', enc,
         ...encQualityArgs(enc, 20),
         '-pix_fmt', 'yuv420p',
@@ -1043,7 +1102,7 @@ function registerIpc() {
         '-b:a', '192k',
         '-movflags', '+faststart',
         tempPath,
-      ], target, 'ffmpeg export');
+      ], target, 'ffmpeg export', safeInput);
     });
   });
 
@@ -1077,7 +1136,7 @@ function registerIpc() {
             `fps=${fps},scale=${width}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3`,
           ]),
       tempPath,
-    ], target, 'ffmpeg gif'));
+    ], target, 'ffmpeg gif', safeInput));
   });
 
   // ---------- Preview (seekbar hover thumbnail + waveform) ----------

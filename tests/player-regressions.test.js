@@ -153,3 +153,15 @@ test('포장: 글꼴은 앱 안에서 읽고 라이선스를 함께 담는다', 
   const brand = pkg.build.extraResources.find((entry) => entry.from === 'resources/brand');
   assert.ok(brand.filter.includes('Pretendard-OFL.txt'));
 });
+
+test('메모 SRT: 메모 안의 빈 줄 때문에 뒤의 내용이나 다음 자막이 사라지지 않는다', () => {
+  const ts = require('typescript');
+  const source = appSource.slice(appSource.indexOf('function srtTimecode('), appSource.indexOf('/** 이 안에 식별값이'));
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+  const build = new Function('formatTime', `${outputText}; return buildNotesContent;`)(String);
+  const srt = build('srt', [{ time: 1, text: '첫 줄\n\n \n둘째 줄\n' }, { time: 5, text: ' \n' }]);
+  assert.deepEqual(srt.trimEnd().split('\n\n'), [
+    '1\n00:00:01,000 --> 00:00:04,000\n첫 줄\n둘째 줄',
+    '2\n00:00:05,000 --> 00:00:08,000\n메모',
+  ]);
+});

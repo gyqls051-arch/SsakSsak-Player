@@ -83,6 +83,41 @@ function releaseMouseFocus(e: MouseEvent) {
   button.blur();
 }
 
+/** 마우스로 만진 뒤 포커스가 남으면 Space 와 글자 단축키를 막는 조절 막대 · 선택 상자. */
+const MOUSE_CONTROL_SELECTOR = 'input[type="range"], select, [role="slider"]';
+
+/**
+ * 마우스로 만진 막대는 손을 뗄 때, 선택 상자는 값을 고른 뒤 포커스를 놓는다.
+ * Tab 으로 옮겨 온 막대 · 상자는 건드리지 않아 방향키로 계속 조절할 수 있다.
+ */
+function watchMouseControls(): () => void {
+  let held: HTMLElement | null = null;
+  const onPointerDown = (e: PointerEvent) => {
+    const control = e.target instanceof Element ? e.target.closest<HTMLElement>(MOUSE_CONTROL_SELECTOR) : null;
+    held = control && !control.closest(BLOCKING_SELECTOR) ? control : null;
+  };
+  const onPointerUp = () => {
+    const control = held;
+    if (!control || control.matches('select')) return;
+    held = null;
+    // 막대가 마지막 값을 정한 다음에 놓는다.
+    setTimeout(() => control.blur());
+  };
+  const onChange = (e: Event) => {
+    if (!held || e.target !== held || !held.matches('select')) return;
+    held.blur();
+    held = null;
+  };
+  window.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('change', onChange);
+  return () => {
+    window.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('change', onChange);
+  };
+}
+
 /**
  * Key resolution uses `event.code` (physical key, layout-independent) for letter
  * keys so the shortcuts work even when the user is in a Korean IME mode. Special
@@ -299,7 +334,9 @@ export function useKeyBindings(opts: Opts) {
     window.addEventListener('keydown', handler);
     // 캡처 단계: 단추가 확인 창을 열어도 그 창이 단추로 포커스를 되돌리지 않는다.
     window.addEventListener('click', releaseMouseFocus, true);
+    const unwatchControls = watchMouseControls();
     return () => {
+      unwatchControls();
       window.removeEventListener('keydown', handler);
       window.removeEventListener('click', releaseMouseFocus, true);
     };

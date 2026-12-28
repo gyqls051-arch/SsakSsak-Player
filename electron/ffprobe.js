@@ -4,7 +4,7 @@ const FFPROBE_TIMEOUT_MS = 20_000;
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 128 * 1024;
 
-function runFfprobe(ffprobeBin, filePath) {
+function runFfprobe(ffprobeBin, filePath, show = ['-show_format', '-show_streams']) {
   return new Promise((resolve, reject) => {
     const args = [
       '-v', 'error',
@@ -12,8 +12,7 @@ function runFfprobe(ffprobeBin, filePath) {
       // interpreted as a network/concat/subfile protocol URL.
       '-protocol_whitelist', 'file,pipe',
       '-print_format', 'json',
-      '-show_format',
-      '-show_streams',
+      ...show,
       filePath,
     ];
     const proc = spawnTracked(ffprobeBin, args, { windowsHide: true }, FFPROBE_TIMEOUT_MS);
@@ -56,4 +55,11 @@ function runFfprobe(ffprobeBin, filePath) {
   });
 }
 
-module.exports = { runFfprobe };
+/** 표지 그림이 아닌 영상 장면이 하나라도 들어 있는지. */
+async function hasPicture(ffprobeBin, filePath) {
+  const show = ['-select_streams', 'V:0', '-read_intervals', '%+#1', '-show_entries', 'packet=size'];
+  const { packets } = await runFfprobe(ffprobeBin, filePath, show);
+  return Array.isArray(packets) && packets.length > 0;
+}
+
+module.exports = { hasPicture, runFfprobe };

@@ -12,7 +12,7 @@ const KEY = 'offcut.player.notes';
 
 interface NotesState extends RecordActions {
   notes: Note[];
-  /** Id of the most recently added note, so the UI can focus its editor. */
+  /** Id of the most recently added note, so the UI can focus its editor once (cleared after). */
   lastAddedId: string | null;
   add: (n: Omit<Note, 'id' | 'createdAt' | 'secret'>) => string;
   update: (id: string, text: string) => void;
