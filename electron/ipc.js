@@ -77,10 +77,15 @@ function clipCopyExts(input) {
 // 영상과 오디오 트랙을 모두 담는다. 자막은 같은 형식으로 저장할 때만 그대로 옮길 수 있다.
 // (-map 이 없으면 ffmpeg 가 종류마다 한 트랙만 고른다. V 는 표지 그림을 뺀 영상이다.)
 // 소리 파일(.aac · .wav 등)로 저장할 때는 담을 수 있는 트랙을 ffmpeg 가 고르게 둔다.
+// 저장 형식이 담지 못하는 트랙이 섞여 있으면 첫 소리 트랙만, 그것도 안 되면 ffmpeg 가 고른 트랙만 담는다.
 function clipCopyMaps(input, output) {
   const extOf = (file) => path.extname(file).toLowerCase();
-  if (!VIDEO_EXTS.includes(extOf(output).slice(1))) return [];
-  return ['-map', '0:V?', '-map', '0:a?', ...(extOf(input) === extOf(output) ? ['-map', '0:s?'] : [])];
+  if (!VIDEO_EXTS.includes(extOf(output).slice(1))) return [[]];
+  return [
+    ['-map', '0:V?', '-map', '0:a?', ...(extOf(input) === extOf(output) ? ['-map', '0:s?'] : [])],
+    ['-map', '0:V?', '-map', '0:a:0?'],
+    [],
+  ];
 }
 const MAX_CAPTURE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_FFMPEG_STDERR_BYTES = 256 * 1024;
@@ -364,7 +369,9 @@ async function runFfmpegAtomic(ffmpegBin, argsForOutput, target, label, input) {
           settled = true;
           resolve();
         } else {
-          rejectOnce(new Error(`${label} exited ${code}: ${stderr.trim().slice(-500)}`));
+          const error = new Error(`${label} exited ${code}: ${stderr.trim().slice(-500)}`);
+          error.unsupportedTracks = stderr.includes('Could not write header'); // 아직 아무것도 저장하기 전이다
+          rejectOnce(error);
         }
       });
     });
@@ -1046,18 +1053,29 @@ function registerIpc() {
   secureHandle('clip:extract', async (_evt, params) => {
     const { ffmpegBin, safeInput, target, start, end } = prepareClip(params, clipCopyExts(params?.input));
 
-    return runExport(target, () => runFfmpegAtomic(ffmpegBin, (tempPath) => [
+    const extract = (maps) => runFfmpegAtomic(ffmpegBin, (tempPath) => [
       '-y',
       '-loglevel', 'error',
       ...FF_PROTOCOL_WHITELIST,
       '-ss', start.toFixed(3),
       '-to', end.toFixed(3),
       '-i', safeInput,
-      ...clipCopyMaps(safeInput, target.path),
+      ...maps,
       '-c', 'copy',
       '-avoid_negative_ts', 'make_zero',
       tempPath,
-    ], target, 'ffmpeg clip', safeInput));
+    ], target, 'ffmpeg clip', safeInput);
+
+    return runExport(target, async () => {
+      const choices = clipCopyMaps(safeInput, target.path);
+      for (;;) {
+        try {
+          return await extract(choices.shift());
+        } catch (error) {
+          if (!error.unsupportedTracks || choices.length === 0) throw error;
+        }
+      }
+    });
   });
 
   // ---------- Clip export (re-encode, frame-accurate) ----------
