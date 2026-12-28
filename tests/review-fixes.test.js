@@ -273,6 +273,27 @@ test('종료: mpv 프로세스가 실제로 끝난 뒤에 끝났다고 하고, �
   }
 });
 
+test('위치 이동: 키프레임 위치가 없는 형식만 앞에서부터 찾고, 다른 형식으로 넘어가면 되돌린다', async () => {
+  const controller = new MpvController({ mpvBinary: 'mpv.exe' });
+  await controller.warmup();
+  const mpv = fake.instances.at(-1);
+  mpv.load = async () => {};
+  mpv.play = async () => {};
+  mpv.getDuration = async () => 10;
+  mpv.getProperty = async () => 1;
+  const from = fake.props.length;
+  const log = [];
+  try {
+    for (const name of ['가.mp4', '나.TS', '다.m2ts', '라.mkv', '마.mpg']) {
+      await controller.open(path.join(userData, name));
+      log.push(fake.props.slice(from).filter(([prop]) => prop === 'hr-seek-demuxer-offset').map(([, value]) => value));
+    }
+  } finally {
+    await controller.dispose();
+  }
+  assert.deepEqual(log, [[], [5], [5], [5, 0], [5, 0, 5]]);
+});
+
 test('mpv: 참조를 막고 사용자 설정 · 스크립트를 읽지 않으며, 자막 자동 탐색과 인코딩 명령은 남긴다', async () => {
   fake.stubborn = false;
   const controller = new MpvController({ mpvBinary: 'mpv.exe' });
