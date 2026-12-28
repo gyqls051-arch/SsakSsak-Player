@@ -255,6 +255,7 @@ const phases = {
       }
       return [Math.max(...took) < 3000, `${took.join(', ')} ms without a graphics card`];
     });
+    await open(long);
     await check('screenshot: S saves the frame on screen as PNG', async () => {
       await seek(33.2);
       const folder = path.join(WORK, '사진', '싹싹김치 플레이어');
