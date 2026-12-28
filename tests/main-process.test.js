@@ -788,3 +788,11 @@ test('목표 용량 계획: 길이에 맞춰 화면 크기와 프레임 수를 �
   assert.ok(steps > 0 && steps < 5);
   assert.throws(() => plan(0), /영상 길이가 없습니다/);
 });
+
+test('화면 크기: 긴 변을 기준으로 줄여 세로 영상도 줄어들고, 가로 영상의 기준은 그대로다', () => {
+  const { scaleFilter } = require('../electron/transcode.js');
+  assert.equal(
+    scaleFilter(1280),
+    "scale='if(gte(iw,ih),max(2,trunc(min(1280,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(1280,ih)/2)*2))':flags=lanczos",
+  );
+});

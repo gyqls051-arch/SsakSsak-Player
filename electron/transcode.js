@@ -13,8 +13,10 @@ const MAX_STDERR_BYTES = 256 * 1024;
 
 // ---------- helpers ----------
 
-function scaleFilter(maxWidth) {
-  return `scale='min(${maxWidth},iw)':'-2':flags=lanczos`;
+// 긴 변을 maxDim 안으로 줄인다 (세로 영상은 높이 기준). 원본보다 키우지 않고 짝수로 맞춘다. 싹싹압축기와 같다.
+function scaleFilter(maxDim) {
+  const long = (side) => `max(2,trunc(min(${maxDim},${side})/2)*2)`;
+  return `scale='if(gte(iw,ih),${long('iw')},-2)':'if(gte(iw,ih),-2,${long('ih')})':flags=lanczos`;
 }
 
 function formatMB(bytes) {
@@ -509,4 +511,4 @@ class TranscodeJob {
   }
 }
 
-module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs, planTargetSize, planRetry };
+module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs, scaleFilter, planTargetSize, planRetry };
