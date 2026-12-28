@@ -7,7 +7,7 @@ const os = require('node:os');
 
 const state = require('./state.js');
 const { hasPicture, runFfprobe } = require('./ffprobe.js');
-const { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
+const { EVEN_SIZE, TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs } = require('./transcode.js');
 const { buildXmpMarkers, saveXmpMarkers } = require('./xmp.js');
 const { createExternalOpener } = require('./external-url.js');
 const { sendReport } = require('./report-link.js');
@@ -1063,6 +1063,7 @@ function registerIpc() {
         '-ss', start.toFixed(3),
         '-i', safeInput,
         '-t', dur.toFixed(3),
+        '-vf', EVEN_SIZE,
         '-c:v', enc,
         ...encQualityArgs(enc, 20),
         '-pix_fmt', 'yuv420p',

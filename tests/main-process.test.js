@@ -823,3 +823,22 @@ test('구간 저장: 영상이 있는 원본인데 결과에 장면이 하나도
     assert.deepEqual(fs.readdirSync(w.dir).sort(), saved ? ['결과.mp4', '원본.mp4'] : ['원본.mp4']);
   }
 });
+
+test('재인코딩: 홀수 크기는 짝수로 맞추고, 10비트 · 4:4:4 원본도 흔한 8비트 형식으로 만든다', async () => {
+  const filterOf = (args) => args[args.lastIndexOf('-vf') + 1];
+  const even = 'crop=trunc(iw/2)*2:trunc(ih/2)*2';
+  for (const presetKey of ['youtube-1080p', 'preview-720p', 'discord-8mb', 'bitrate-half']) {
+    const w = workspace();
+    dialog.answers = [0];
+    await call('transcode:start', { input: w.input, output: w.output, presetKey, duration: 1, inputBitrate: 1_000_000 });
+    const filter = filterOf(ff.calls.at(-1));
+    assert.ok(filter.endsWith(',format=yuv420p|nv12'), presetKey);
+    assert.ok(filter.includes('trunc(') && (presetKey !== 'bitrate-half' || filter.startsWith(even)), presetKey);
+  }
+  const w = workspace();
+  dialog.savePath = w.output;
+  await call('clip:export', { input: w.input, output: await call('dialog:saveFile'), start: 0, end: 1 });
+  const args = ff.calls.at(-1);
+  assert.equal(filterOf(args), even);
+  assert.equal(args[args.indexOf('-pix_fmt') + 1], 'yuv420p');
+});

@@ -19,6 +19,11 @@ function scaleFilter(maxDim) {
   return `scale='if(gte(iw,ih),${long('iw')},-2)':'if(gte(iw,ih),-2,${long('ih')})':flags=lanczos`;
 }
 
+// H.264 는 짝수 크기만 받는 인코더가 많다. 홀수면 끝 한 줄만 자르고, 짝수면 그대로 둔다.
+const EVEN_SIZE = 'crop=trunc(iw/2)*2:trunc(ih/2)*2';
+// 10비트 · 4:4:4 원본(아이폰 HDR 등)을 그대로 넘기면 인코더가 실패하거나, 흔한 기기에서 재생되지 않는 파일이 된다.
+const COMMON_PIXELS = 'format=yuv420p|nv12';
+
 function formatMB(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -204,7 +209,7 @@ function buildTargetSizeArgs({ input, output, enc, plan }) {
   return [
     '-i', input,
     '-c:v', enc || 'libopenh264', ...encRateArgs(enc, kbps), ...rateControl,
-    '-vf', `${fps}${scaleFilter(plan.maxWidth)}`,
+    '-vf', `${fps}${scaleFilter(plan.maxWidth)},${COMMON_PIXELS}`,
     '-c:a', 'aac', '-b:a', `${plan.audioKbps}k`,
     ...COMMON_OUT(output),
   ];
@@ -223,7 +228,7 @@ const PRESET_MAP = {
     buildArgs: ({ input, output, enc }) => [
       '-i', input,
       '-c:v', enc || 'libopenh264', ...encQualityArgs(enc, 23),
-      '-vf', scaleFilter(1920),
+      '-vf', `${scaleFilter(1920)},${COMMON_PIXELS}`,
       '-c:a', 'aac', '-b:a', '192k',
       ...COMMON_OUT(output),
     ],
@@ -237,7 +242,7 @@ const PRESET_MAP = {
     buildArgs: ({ input, output, enc }) => [
       '-i', input,
       '-c:v', enc || 'libopenh264', ...encQualityArgs(enc, 28),
-      '-vf', scaleFilter(1280),
+      '-vf', `${scaleFilter(1280)},${COMMON_PIXELS}`,
       '-c:a', 'aac', '-b:a', '128k',
       ...COMMON_OUT(output),
     ],
@@ -287,6 +292,7 @@ const PRESET_MAP = {
       return [
         '-i', input,
         '-c:v', enc || 'libopenh264', ...encRateArgs(enc, targetKbps),
+        '-vf', `${EVEN_SIZE},${COMMON_PIXELS}`,
         '-c:a', 'aac', '-b:a', '96k',
         ...COMMON_OUT(output),
       ];
@@ -511,4 +517,4 @@ class TranscodeJob {
   }
 }
 
-module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs, scaleFilter, planTargetSize, planRetry };
+module.exports = { EVEN_SIZE, TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs, scaleFilter, planTargetSize, planRetry };
