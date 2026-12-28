@@ -13,16 +13,77 @@ const MAX_STDERR_BYTES = 256 * 1024;
 
 // ---------- helpers ----------
 
-function targetBitrateKbps({ targetBytes, durationSec, audioKbps = 96 }) {
+function scaleFilter(maxWidth) {
+  return `scale='min(${maxWidth},iw)':'-2':flags=lanczos`;
+}
+
+function formatMB(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ---------- target size ----------
+// 목표 용량 프리셋의 계획 · 재시도. 규칙과 값은 싹싹압축기와 같다.
+
+const SAFETY_MARGIN = 0.92; // 컨테이너와 비트레이트 오차 몫을 남긴다
+const SOURCE_CAP_RATIO = 0.9; // 원본이 목표보다 작으면 원본보다 커지지 않게 한다
+const MIN_VIDEO_KBPS = 80;
+const MIN_AUDIO_KBPS = 48;
+const MAX_VIDEO_KBPS = 50_000;
+const MAX_OPENH264_KBPS = 25_000;
+const MAX_TARGET_RETRIES = 3;
+const WIDTH_LADDER = [1920, 1280, 854, 640, 480, 426, 320, 240];
+const FPS_LADDER = [30, 24, 15, 12, 10];
+
+function widthForBitrate(kbps) {
+  if (kbps >= 1500) return 1920;
+  if (kbps >= 700) return 1280;
+  if (kbps >= 200) return 854;
+  if (kbps >= 130) return 640;
+  if (kbps >= 90) return 480;
+  return 426;
+}
+
+// Infinity 는 원본의 프레임 수를 그대로 둔다는 뜻이다.
+function fpsForBitrate(kbps) {
+  if (kbps >= 250) return Infinity;
+  if (kbps >= 160) return 24;
+  if (kbps >= 100) return 15;
+  return 12;
+}
+
+const nextRung = (ladder, current) => ladder.find((value) => value < current) ?? ladder.at(-1);
+
+/** 첫 변환의 비트레이트 · 화면 크기 · 프레임 수. inputSize 를 모르면 0. */
+function planTargetSize({ targetBytes, audioKbps, durationSec, inputSize }) {
   if (!durationSec || durationSec <= 0) {
     throw new Error('비트레이트 계산을 위한 영상 길이가 없습니다');
   }
-  const totalKbps = (targetBytes * 8) / durationSec / 1000;
-  return Math.max(200, Math.floor(totalKbps - audioKbps));
+  const kbpsOf = (bytes) => (bytes * 8) / durationSec / 1000;
+  const budget = kbpsOf(targetBytes * SAFETY_MARGIN);
+  const total = inputSize > 0 ? Math.min(budget, kbpsOf(inputSize) * SOURCE_CAP_RATIO) : budget;
+  let audio = audioKbps;
+  if (total < 400) audio = MIN_AUDIO_KBPS;
+  else if (total < 600) audio = Math.min(audio, 64);
+  const clamp = (kbps) => Math.min(MAX_VIDEO_KBPS, Math.max(MIN_VIDEO_KBPS, Math.floor(kbps)));
+  // 원본이 작아 비트레이트를 낮춘 것이면 화면 크기와 프레임 수는 그대로 둔다.
+  const room = clamp(budget - audio);
+  return { videoKbps: clamp(total - audio), audioKbps: audio, maxWidth: widthForBitrate(room), fps: fpsForBitrate(room) };
 }
 
-function scaleFilter(maxWidth) {
-  return `scale='min(${maxWidth},iw)':'-2':flags=lanczos`;
+/** 결과가 한도보다 클 때 다시 할 계획. 더 낮출 것이 없으면 null. */
+function planRetry(plan, actualBytes, limitBytes) {
+  const scale = Math.min(0.85, Math.max(0.25, (limitBytes * 0.88) / actualBytes));
+  const videoKbps = Math.max(MIN_VIDEO_KBPS, Math.floor(plan.videoKbps * scale));
+  const audioKbps = Math.min(plan.audioKbps, videoKbps < 300 ? MIN_AUDIO_KBPS : 64);
+  let maxWidth = Math.min(plan.maxWidth, widthForBitrate(videoKbps));
+  let fps = Math.min(plan.fps, fpsForBitrate(videoKbps));
+  if (scale < 0.8) {
+    maxWidth = Math.min(maxWidth, nextRung(WIDTH_LADDER, plan.maxWidth));
+    fps = Math.min(fps, nextRung(FPS_LADDER, plan.fps));
+  }
+  const next = { videoKbps, audioKbps, maxWidth, fps };
+  return Object.keys(next).some((key) => next[key] < plan[key]) ? next : null;
 }
 
 const COMMON_OUT = (output) => ['-movflags', '+faststart', '-y', output];
@@ -128,6 +189,25 @@ function encRateArgs(enc, kbps) {
   return base;
 }
 
+// h264_mf 는 낮은 비트레이트에서 요청을 크게 넘기므로, 목표 용량 프리셋에서는 openh264 를 먼저 쓴다.
+function preferBitrateEncoder(encoders) {
+  if (!encoders.includes('libopenh264') || !encoders.includes('h264_mf')) return encoders;
+  return [...encoders.filter((e) => e !== 'libopenh264' && e !== 'h264_mf'), 'libopenh264', 'h264_mf'];
+}
+
+function buildTargetSizeArgs({ input, output, enc, plan }) {
+  const kbps = enc === 'libopenh264' ? Math.min(plan.videoKbps, MAX_OPENH264_KBPS) : plan.videoKbps;
+  const rateControl = { libopenh264: ['-rc_mode', 'bitrate'], h264_mf: ['-rate_control', 'cbr'] }[enc] || [];
+  const fps = Number.isFinite(plan.fps) ? `fps='min(${plan.fps},source_fps)',` : '';
+  return [
+    '-i', input,
+    '-c:v', enc || 'libopenh264', ...encRateArgs(enc, kbps), ...rateControl,
+    '-vf', `${fps}${scaleFilter(plan.maxWidth)}`,
+    '-c:a', 'aac', '-b:a', `${plan.audioKbps}k`,
+    ...COMMON_OUT(output),
+  ];
+}
+
 // ---------- presets ----------
 // Each entry is self-contained: declare what inputs you need + how to build
 // the FFmpeg args. To add a new preset, just add one entry below.
@@ -163,63 +243,32 @@ const PRESET_MAP = {
 
   'kakao-300mb': {
     label: '카카오톡 300MB (PC 첨부 한도)',
-    description: '1080p 유지, 300MB 에 정확히 맞춤',
+    description: '300MB 안으로 줄임 · 영상이 길면 해상도도 낮춤',
     ext: '.mp4',
     needs: { duration: true },
-    buildArgs: ({ input, output, duration, enc }) => {
-      const videoKbps = targetBitrateKbps({
-        targetBytes: 300 * 1024 * 1024 * 0.97,
-        durationSec: duration,
-        audioKbps: 128,
-      });
-      return [
-        '-i', input,
-        '-c:v', enc || 'libopenh264', ...encRateArgs(enc, videoKbps),
-        '-vf', scaleFilter(1920),
-        '-c:a', 'aac', '-b:a', '128k',
-        ...COMMON_OUT(output),
-      ];
-    },
+    targetBytes: 300 * 1024 * 1024,
+    audioKbps: 128,
+    buildArgs: buildTargetSizeArgs,
   },
 
   'discord-8mb': {
     label: '디스코드 8MB (Nitro 없음)',
-    description: '정확한 8MB 목표',
+    description: '8MB 안으로 줄임 · 영상이 길면 해상도도 낮춤',
     ext: '.mp4',
     needs: { duration: true },
-    buildArgs: ({ input, output, duration, enc }) => {
-      const videoKbps = targetBitrateKbps({
-        targetBytes: 8 * 1024 * 1024 * 0.97,
-        durationSec: duration,
-      });
-      return [
-        '-i', input,
-        '-c:v', enc || 'libopenh264', ...encRateArgs(enc, videoKbps),
-        '-vf', scaleFilter(1920),
-        '-c:a', 'aac', '-b:a', '96k',
-        ...COMMON_OUT(output),
-      ];
-    },
+    targetBytes: 8 * 1024 * 1024,
+    audioKbps: 96,
+    buildArgs: buildTargetSizeArgs,
   },
 
   'discord-25mb': {
     label: '디스코드 25MB (Nitro Basic)',
-    description: '정확한 25MB 목표',
+    description: '25MB 안으로 줄임 · 영상이 길면 해상도도 낮춤',
     ext: '.mp4',
     needs: { duration: true },
-    buildArgs: ({ input, output, duration, enc }) => {
-      const videoKbps = targetBitrateKbps({
-        targetBytes: 25 * 1024 * 1024 * 0.97,
-        durationSec: duration,
-      });
-      return [
-        '-i', input,
-        '-c:v', enc || 'libopenh264', ...encRateArgs(enc, videoKbps),
-        '-vf', scaleFilter(1920),
-        '-c:a', 'aac', '-b:a', '96k',
-        ...COMMON_OUT(output),
-      ];
-    },
+    targetBytes: 25 * 1024 * 1024,
+    audioKbps: 96,
+    buildArgs: buildTargetSizeArgs,
   },
 
   'bitrate-half': {
@@ -279,10 +328,10 @@ class TranscodeJob {
     this.output = output;
     /** 덮어쓰기를 허락받은 기존 파일의 식별값 (utils.fileIdentity). 없으면 새 파일로만 저장. */
     this.replace = replace;
-    this.tempOutput = createTempPath(output);
     this._inputBitrate = inputBitrate;
     // encoders: 우선순위 후보 배열 — 시작 직후 사망하면 다음 인코더로 재시도.
-    this.encoders = Array.isArray(encoders) && encoders.length ? encoders : ['libopenh264'];
+    const candidates = Array.isArray(encoders) && encoders.length ? encoders : ['libopenh264'];
+    this.encoders = preset.targetBytes ? preferBitrateEncoder(candidates) : candidates;
     this.duration = duration;
     this.onProgress = onProgress;
     this.onCommitting = onCommitting;
@@ -292,14 +341,17 @@ class TranscodeJob {
     this.committing = false;
     this.stderrTail = [];
     this.usedEncoder = null;
+    /** 목표 용량이나 원본 크기를 넘긴 채 저장했을 때 화면에 보여 줄 말. */
+    this.warning = null;
   }
 
-  _runOnce(enc) {
+  // ffmpeg 를 한 번 돌려 temp 에 쓴다. 실패 · 취소하면 temp 를 지우고 던진다.
+  _runOnce(enc, temp, plan) {
     // Restrict ffmpeg to local file/pipe protocols so a crafted input path
     // can't be interpreted as a network/concat/subfile protocol URL. The
     // whitelist must precede the first -i, so prepend it to the preset args.
     const args = ['-protocol_whitelist', 'file,pipe',
-      ...this.preset.buildArgs({ input: this.input, output: this.tempOutput, duration: this.duration, inputBitrate: this._inputBitrate, enc })];
+      ...this.preset.buildArgs({ input: this.input, output: temp, duration: this.duration, inputBitrate: this._inputBitrate, enc, plan })];
     this.stderrTail = [];
     return new Promise((resolve, reject) => {
       const started = Date.now();
@@ -308,7 +360,7 @@ class TranscodeJob {
         if (settled) return;
         settled = true;
         this.proc = null;
-        await fs.promises.unlink(this.tempOutput).catch(() => {});
+        await fs.promises.unlink(temp).catch(() => {});
         reject(error);
       };
       const resolveOnce = (value) => {
@@ -356,12 +408,7 @@ class TranscodeJob {
           void rejectOnce(new Error('트랜스코딩 실행 시간이 초과되었습니다'));
         } else if (code === 0) {
           this.usedEncoder = enc;
-          this.committing = true;
-          this.onCommitting?.();
-          this.target = { path: this.output, replace: this.replace };
-          commitOutput(this.tempOutput, this.target)
-            .then((saved) => resolveOnce(recordGeneratedPath(saved)))
-            .catch((error) => void rejectOnce(error));
+          resolveOnce(temp);
         } else {
           const tail = this.stderrTail.slice(-8).join('\n');
           const err = new Error(`ffmpeg exited ${code}\n${tail}`);
@@ -372,18 +419,79 @@ class TranscodeJob {
     });
   }
 
-  async run() {
+  async _runWithEncoders(plan) {
     let lastErr = null;
     for (const enc of this.encoders) {
       if (this.cancelled) break;
       try {
-        return await this._runOnce(enc);
+        return await this._runOnce(enc, createTempPath(this.output), plan);
       } catch (e) {
         lastErr = e;
         if (this.cancelled || !e.earlyDeath) break;
       }
     }
     throw lastErr || new Error('사용자에 의해 취소됨');
+  }
+
+  /**
+   * 목표 용량에 맞춰 변환하고 가장 작은 결과의 임시 파일을 돌려준다. 목표(원본이 더 작으면 원본)보다
+   * 크면 비트레이트 · 화면 크기 · 프레임 수를 낮춰 최대 3번 다시 한다. 그래도 크면 warning 에 남긴다.
+   */
+  async _runToTarget() {
+    const { targetBytes, audioKbps } = this.preset;
+    const inputSize = fs.statSync(this.input).size;
+    const limit = inputSize > 0 ? Math.min(inputSize, targetBytes) : targetBytes;
+    let plan = planTargetSize({ targetBytes, audioKbps, durationSec: this.duration, inputSize });
+    let best = await this._runWithEncoders(plan);
+    try {
+      let size = fs.statSync(best).size;
+      for (let retry = 1; retry <= MAX_TARGET_RETRIES && size > limit; retry += 1) {
+        plan = planRetry(plan, size, limit);
+        if (!plan || this.cancelled || state.isQuitting) break;
+        this.onProgress?.({
+          seconds: 0,
+          ratio: 0,
+          retry: size > targetBytes
+            ? `목표보다 커서 ${retry + 1}번째로 더 줄이고 있어요`
+            : `원본보다 커지지 않게 ${retry + 1}번째로 더 줄이고 있어요`,
+        });
+        let next;
+        try {
+          next = await this._runWithEncoders(plan);
+        } catch (error) {
+          if (this.cancelled || state.isQuitting) throw error;
+          break; // 다시 하다 실패하면 앞의 결과를 쓴다
+        }
+        const nextSize = fs.statSync(next).size;
+        const worse = nextSize < size ? best : next;
+        if (worse === best) [best, size] = [next, nextSize];
+        await fs.promises.unlink(worse).catch(() => {});
+        if (worse === next) break;
+      }
+      if (size > targetBytes) {
+        this.warning = `목표 용량을 넘었어요 (실제 ${formatMB(size)} / 목표 ${formatMB(targetBytes)}). 영상 길이를 줄이거나 더 큰 프리셋을 골라 주세요.`;
+      } else if (inputSize > 0 && size > inputSize) {
+        this.warning = `결과 파일(${formatMB(size)})이 원본(${formatMB(inputSize)})보다 커졌어요. 원본 파일을 그대로 쓰는 편이 좋아요.`;
+      }
+      return best;
+    } catch (error) {
+      await fs.promises.unlink(best).catch(() => {});
+      throw error;
+    }
+  }
+
+  async run() {
+    const temp = await (this.preset.targetBytes ? this._runToTarget() : this._runWithEncoders());
+    try {
+      if (this.cancelled) throw new Error('사용자에 의해 취소됨');
+      this.committing = true;
+      this.onCommitting?.();
+      this.target = { path: this.output, replace: this.replace };
+      return recordGeneratedPath(await commitOutput(temp, this.target));
+    } catch (error) {
+      await fs.promises.unlink(temp).catch(() => {});
+      throw error;
+    }
   }
 
   cancel() {
@@ -401,4 +509,4 @@ class TranscodeJob {
   }
 }
 
-module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs };
+module.exports = { TranscodeJob, createTranscodeTask, listPresets, detectEncoders, encQualityArgs, planTargetSize, planRetry };

@@ -113,6 +113,8 @@ declare global {
     ratio: number;
     /** 최종 파일을 저장하는 중. 이때부터는 취소할 수 없다. */
     committing?: boolean;
+    /** 목표보다 커서 다시 변환을 시작할 때 한 번 온다. 화면에 보여 줄 안내. */
+    retry?: string;
   }
 
   interface FfprobeStream {
@@ -205,7 +207,8 @@ declare global {
       start: (
         params: TranscodeStartParams,
       ) => Promise<
-        { jobId: string; output: string; renamed: boolean; backup?: string } | { cancelled: true }
+        | { jobId: string; output: string; renamed: boolean; backup?: string; warning?: string }
+        | { cancelled: true }
       >;
       /** 취소가 받아들여졌으면 true. 이미 저장 중이거나 끝났으면 false. */
       cancel: () => Promise<boolean>;

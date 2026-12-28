@@ -44,6 +44,7 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 포�
   assert.equal(build.nsis.oneClick, false);
   assert.equal(build.nsis.perMachine, false);
   assert.equal(build.nsis.allowElevation, false);
+  assert.equal(build.nsis.packElevateHelper, false, '권한을 올리지 않으므로 쓰지 않는 resources/elevate.exe 를 담지 않는다');
   assert.equal(build.nsis.allowToChangeInstallationDirectory, false);
   // 파일 목록 생성은 없앴고, 묶은 bin 확인(afterPack)과 화면 이름 · 빌드 기록은 남긴다.
   assert.equal(build.afterPack, 'scripts/build-hooks.js');

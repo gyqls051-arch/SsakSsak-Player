@@ -37,7 +37,7 @@ const utils = require('../electron/utils.js');
 const state = require('../electron/state.js');
 
 // 가짜 ffmpeg: 조사 명령에는 목록을, 변환 명령에는 마지막 인자(임시 파일)에 결과를 쓴다.
-const ff = { calls: [], procs: [], hold: null, beforeExit: null };
+const ff = { calls: [], procs: [], hold: null, beforeExit: null, work: null };
 utils.resolveBinary = (name) => name;
 utils.spawnTracked = (_bin, args) => {
   const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
@@ -52,6 +52,7 @@ utils.spawnTracked = (_bin, args) => {
     if (kind === 'list') proc.stdout.emit('data', Buffer.from(' V..... libopenh264 '));
     if (kind === 'work') {
       fs.writeFileSync(args.at(-1), 'new result');
+      if (ff.work && (await ff.work(args)) === false) return close(1);
       await ff.beforeExit?.();
     }
     close(0);
@@ -72,7 +73,7 @@ function workspace() {
   const input = path.join(dir, '원본.mp4');
   fs.writeFileSync(input, 'source');
   Object.assign(dialog, { answers: [], boxes: [], savePath: null, onSave: null, onBox: null });
-  Object.assign(ff, { calls: [], procs: [], hold: null, beforeExit: null });
+  Object.assign(ff, { calls: [], procs: [], hold: null, beforeExit: null, work: null });
   state.approvedOutputPaths.clear();
   return { dir, input, output: path.join(dir, '결과.mp4'), read: (name) => fs.readFileSync(path.join(dir, name), 'utf8') };
 }
@@ -180,6 +181,42 @@ test('구간 작업이 형식이나 입력 때문에 거부돼도 덮어쓰기 �
     await assert.rejects(call('clip:extract', { input: w.input, output, start: 0, end: 1 }), /승인하지 않은/);
   }
   assert.equal(w.read('기존.mkv'), 'old');
+});
+
+test('무손실 잘라내기: 지원하는 영상 형식은 모두 원본과 같은 형식으로 저장하고, 다른 작업의 형식 검사는 그대로다', async () => {
+  const { video } = require('../electron/media-extensions.json');
+  assert.equal(video.length, 15);
+  const pick = (file) => { dialog.savePath = file; return call('dialog:saveFile'); };
+  for (const ext of [...video, 'AVI']) {
+    const w = workspace();
+    const input = path.join(w.dir, `원본.${ext}`);
+    fs.writeFileSync(input, 'source');
+    const output = path.join(w.dir, `원본_clip.${ext}`);
+    const result = await call('clip:extract', { input, output: await pick(output), start: 0, end: 1 });
+    assert.deepEqual(result, { path: output, renamed: false }, ext);
+    const args = ff.calls.at(-1);
+    assert.equal(args[args.indexOf('-c') + 1], 'copy');
+    assert.equal(path.extname(args.at(-1)), `.${ext}`, '임시 파일의 확장자가 저장 형식을 정한다');
+  }
+
+  const w = workspace();
+  const avi = path.join(w.dir, '원본.avi');
+  fs.writeFileSync(avi, 'source');
+  const clip = { input: avi, start: 0, end: 1 };
+  // 원본과 다른 형식 · 영상이 아닌 형식은 여전히 받지 않는다.
+  for (const [input, name] of [[avi, 'a.wmv'], [avi, 'a.exe'], [w.input, 'a.avi'], [path.join(w.dir, 'x.exe'), 'a.exe']]) {
+    const output = await pick(path.join(w.dir, name));
+    await assert.rejects(call('clip:extract', { ...clip, input, output }), /허용되지 않은 출력 형식/, name);
+  }
+  for (const channel of ['clip:export', 'clip:gif']) {
+    const output = await pick(path.join(w.dir, 'a.avi'));
+    await assert.rejects(call(channel, { ...clip, output }), /허용되지 않은 출력 형식/, channel);
+  }
+  await assert.rejects(
+    call('transcode:start', { input: avi, output: path.join(w.dir, 'a.avi'), presetKey: 'youtube-1080p' }),
+    /허용되지 않은 출력 형식/,
+  );
+  assert.equal(ff.calls.length, 0);
 });
 
 test('같은 출력 파일로 두 작업을 동시에 시작할 수 없다', async () => {
@@ -644,4 +681,110 @@ test('캡처: 저장 위치에 쓸 수 없으면 mpv 를 부르기도 전에 실
     state.mpv = null;
     state.captureDir = null;
   }
+});
+
+// ---------- 목표 용량 ----------
+
+const MB = 1024 * 1024;
+// 변환할 때마다 sizes 의 크기로 결과를 만든다. 'fail' 이면 ffmpeg 가 실패한다.
+function toTarget(sizes, { sourceSize = 40 * MB, onWork } = {}) {
+  const w = workspace();
+  fs.truncateSync(w.input, sourceSize);
+  const works = [];
+  ff.work = async (args) => {
+    works.push(args);
+    const size = sizes[works.length - 1];
+    if (size === 'fail') return false;
+    fs.truncateSync(args.at(-1), size);
+    await onWork?.(works.length);
+    return true;
+  };
+  dialog.answers = [0];
+  const run = () => call('transcode:start', { input: w.input, output: w.output, presetKey: 'discord-8mb', duration: 60 });
+  return { w, works, run };
+}
+const option = (args, name) => args[args.indexOf(name) + 1];
+const kbps = (args) => parseInt(option(args, '-b:v'), 10);
+
+test('목표 용량: 결과가 목표보다 크면 더 낮춰 다시 하고, 맞으면 알림 없이 그 결과만 남긴다', async () => {
+  const { w, works, run } = toTarget([9 * MB, 7 * MB]);
+  const sent = [];
+  webContents.send = (_channel, data) => sent.push(data);
+  const result = await run();
+  webContents.send = () => {};
+  assert.equal(works.length, 2);
+  assert.ok(kbps(works[1]) < kbps(works[0]));
+  assert.notEqual(works[0].at(-1), works[1].at(-1), '앞의 결과를 덮어쓰지 않는다');
+  assert.equal(result.warning, undefined);
+  assert.equal(fs.statSync(w.output).size, 7 * MB);
+  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['결과.mp4', '원본.mp4']);
+  assert.deepEqual(sent.filter((p) => p.retry).map((p) => [p.ratio, p.retry]), [[0, '목표보다 커서 2번째로 더 줄이고 있어요']]);
+  assert.equal(sent.filter((p) => p.committing).length, 1, '저장은 마지막에 한 번만 한다');
+});
+
+test('목표 용량: 끝내 넘으면 가장 작은 결과를 저장하고 넘었다고 알린다', async () => {
+  const { w, works, run } = toTarget([20 * MB, 15 * MB, 12 * MB, 10 * MB, 1]);
+  const result = await run();
+  assert.equal(works.length, 4, '다시 하는 것은 3번까지다');
+  assert.match(result.warning, /^목표 용량을 넘었어요 \(실제 10\.0 MB \/ 목표 8\.0 MB\)/);
+  assert.equal(fs.statSync(w.output).size, 10 * MB);
+  assert.deepEqual(fs.readdirSync(w.dir).sort(), ['결과.mp4', '원본.mp4']);
+
+  // 더 커지거나 실패하면 거기서 멈추고 앞의 결과를 쓴다.
+  for (const second of [21 * MB, 'fail']) {
+    const again = toTarget([20 * MB, second, 1]);
+    assert.match((await again.run()).warning, /실제 20\.0 MB/);
+    assert.equal(again.works.length, 2);
+    assert.equal(fs.statSync(again.w.output).size, 20 * MB);
+    assert.deepEqual(fs.readdirSync(again.w.dir).sort(), ['결과.mp4', '원본.mp4']);
+  }
+});
+
+test('목표 용량: 원본이 목표보다 작으면 원본을 기준으로 줄이고, 그래도 커지면 알린다', async () => {
+  const { works, run } = toTarget([3 * MB, 1.5 * MB], { sourceSize: 2 * MB });
+  assert.equal((await run()).warning, undefined);
+  assert.equal(works.length, 2);
+  const total = kbps(works[0]) + parseInt(option(works[0], '-b:a'), 10);
+  assert.ok(total <= (2 * MB * 8) / 60 / 1000, `원본 비트레이트를 넘지 않는다: ${total}`);
+
+  const larger = await toTarget([3 * MB, 3 * MB], { sourceSize: 2 * MB }).run();
+  assert.match(larger.warning, /^결과 파일\(3\.0 MB\)이 원본\(2\.0 MB\)보다 커졌어요/);
+});
+
+test('목표 용량: 다시 변환하는 중에 취소하거나 종료하면 앞의 결과도 저장하지 않고 임시 파일을 모두 지운다', async () => {
+  const cancelled = toTarget([9 * MB, 7 * MB], {
+    onWork: async (n) => { if (n === 2) assert.equal(await call('transcode:cancel'), true); },
+  });
+  assert.deepEqual(await cancelled.run(), { cancelled: true });
+  assert.deepEqual(fs.readdirSync(cancelled.w.dir), ['원본.mp4']);
+
+  // 종료할 때는 cleanup.js 가 작업을 취소하고 추적 중인 프로세스를 끝낸다.
+  const quitting = toTarget([9 * MB, 7 * MB], {
+    onWork: (n) => {
+      if (n !== 2) return;
+      state.isQuitting = true;
+      state.currentJob.cancel();
+    },
+  });
+  try {
+    assert.deepEqual(await quitting.run(), { cancelled: true });
+  } finally {
+    state.isQuitting = false;
+  }
+  assert.deepEqual(fs.readdirSync(quitting.w.dir), ['원본.mp4']);
+  assert.equal(state.currentJob, null);
+});
+
+test('목표 용량 계획: 길이에 맞춰 화면 크기와 프레임 수를 낮추고, 더 낮출 것이 없으면 그만둔다', () => {
+  const { planTargetSize, planRetry } = require('../electron/transcode.js');
+  const plan = (durationSec, inputSize = 0) => planTargetSize({ targetBytes: 25 * MB, audioKbps: 96, durationSec, inputSize });
+  assert.deepEqual(plan(60), { videoKbps: 3119, audioKbps: 96, maxWidth: 1920, fps: Infinity });
+  // 원본이 작아서 비트레이트를 낮춘 것이면 화면 크기는 그대로다.
+  assert.deepEqual([plan(60, 2 * MB).maxWidth, plan(60, 2 * MB).videoKbps < 280], [1920, true]);
+  let next = plan(7200);
+  assert.deepEqual(next, { videoKbps: 80, audioKbps: 48, maxWidth: 426, fps: 12 });
+  let steps = 0;
+  while ((next = planRetry(next, 100 * MB, 25 * MB))) steps += 1;
+  assert.ok(steps > 0 && steps < 5);
+  assert.throws(() => plan(0), /영상 길이가 없습니다/);
 });
