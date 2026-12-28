@@ -842,3 +842,22 @@ test('재인코딩: 홀수 크기는 짝수로 맞추고, 10비트 · 4:4:4 원�
   assert.equal(filterOf(args), even);
   assert.equal(args[args.indexOf('-pix_fmt') + 1], 'yuv420p');
 });
+
+test('변환 이름을 직접 적을 때 Windows 에서 쓸 수 없는 이름은 변환하기 전에 거부한다', async () => {
+  for (const name of ['회의 10:30.mp4', '정말?.mp4', 'a|b.mp4', '별*.mp4', 'nul.mp4', 'COM1.mp4']) {
+    const w = workspace();
+    dialog.answers = [0];
+    const output = `${w.dir}${path.sep}${name}`;
+    await assert.rejects(
+      call('transcode:start', { input: w.input, output, presetKey: 'youtube-1080p' }),
+      /파일 이름에 쓸 수 없는/,
+      name,
+    );
+    assert.equal(ff.calls.length, 0);
+    assert.deepEqual(fs.readdirSync(w.dir), ['원본.mp4']);
+  }
+  const w = workspace();
+  w.output = path.join(w.dir, 'console 회의 (1) [끝].mp4');
+  dialog.answers = [0];
+  assert.equal((await start(w)).output, w.output);
+});

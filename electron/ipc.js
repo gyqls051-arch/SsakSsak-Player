@@ -102,6 +102,17 @@ function assertOutputExt(resolved, allowedExts) {
 }
 
 /**
+ * 직접 적은 파일 이름이 Windows 에서 쓸 수 있는 이름인지. 저장은 변환이 다 끝난 뒤에 하므로 미리 막는다.
+ * 특히 ':' 뒤는 숨은 스트림 이름이 되어, 저장했다고 나오지만 빈 파일만 보인다.
+ */
+function assertFileName(name) {
+  // eslint-disable-next-line no-control-regex -- 제어문자가 섞인 이름을 거부하는 것이 목적
+  if (/[<>:"/\\|?*\x00-\x1f]/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)\s*(?:\.|$)/i.test(name)) {
+    throw new Error('파일 이름에 쓸 수 없는 글자나 이름이 있습니다. < > : " / \\ | ? * 를 빼고 다시 적어 주세요');
+  }
+}
+
+/**
  * 승인된 출력 경로를 { path, replace } 로 바꾼다. 허락은 한 번만 쓴다.
  * replace 는 허락할 때 있던 파일의 식별값이고, 없었으면 null(새 파일로만 저장)이다.
  * 승인한 폴더 안이라는 이유만으로는 기존 파일을 덮어쓰지 않는다.
@@ -939,6 +950,7 @@ function registerIpc() {
     const ffmpegBin = resolveBinary('ffmpeg.exe');
     if (!ffmpegBin) throw new Error('ffmpeg.exe not found in resources/bin');
     if (!params.input || !params.output || !params.presetKey) throw new Error('필수 파라미터 누락');
+    assertFileName(path.basename(params.output));
     const safeInput = validateMediaInput(params.input);
     assertNotSource(safeInput, params.output);
     const target = await confirmOutputTarget(params.output);
