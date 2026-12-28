@@ -292,6 +292,11 @@ export default function App() {
     previewCapture !== null ||
     exitPrompt !== null ||
     dialogOpen;
+  // 변환 창이 영상을 가리는 동안 소리만 계속 나지 않게 멈춘다.
+  useEffect(() => {
+    if (transcodeOpen && usePlayerStore.getState().filename) void window.offcut.mpv.command('pause');
+  }, [transcodeOpen]);
+
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
 
