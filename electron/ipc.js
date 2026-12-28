@@ -26,7 +26,7 @@ const {
 } = require('./update-prefs.js');
 const { compareMedia, mediaIdentity } = require('./media-identity.js');
 const { getDoubleClickTime } = require('./system-prefs.js');
-const { video: VIDEO_EXTS } = require('./media-extensions.json');
+const { video: VIDEO_EXTS, audio: AUDIO_EXTS } = require('./media-extensions.json');
 const SUBTITLE_ENCODINGS = require('./subtitle-encodings.json');
 const {
   resolveBinary,
@@ -320,6 +320,7 @@ function runExport(target, run) {
  * 앞 키프레임으로 돌아가지 못하는 형식의 짧은 구간). 소리만 남은 파일을 저장했다고 알리지 않게 막는다.
  */
 async function assertHasPicture(input, output, progress) {
+  if (AUDIO_EXTS.includes(path.extname(output).toLowerCase().slice(1))) return; // 소리 파일에는 장면이 없는 것이 맞다
   const ffprobeBin = resolveBinary('ffprobe.exe');
   if (!ffprobeBin || !progress.includes('progress=end') || /^frame=\s*[1-9]/m.test(progress)) return;
   // 그대로 복사할 때는 ffmpeg 가 장면 수를 알려 주지 않을 수 있어 결과 파일을 직접 본다.

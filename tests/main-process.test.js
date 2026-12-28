@@ -878,3 +878,18 @@ test('느린 드라이브: 여는 시간이 지나 실패로 알렸으면 mpv �
   assert.deepEqual(await open(() => new Promise(() => {})), ['load', 'stop']);
   assert.deepEqual(await open(() => Promise.reject(new Error('손상'))), ['load'], '바로 실패한 열기는 거둘 것이 없다');
 });
+
+test('무손실 잘라내기: 영상을 소리 파일로 저장할 때는 장면이 없어도 저장한다', async () => {
+  for (const ext of ['.aac', '.wav', '.mp3', '.m4a']) {
+    const w = workspace();
+    dialog.savePath = path.join(w.dir, `소리${ext}`);
+    const output = await call('dialog:saveFile');
+    ff.work = (args) => {
+      const packets = args.at(-1) === w.input ? [{ size: '1' }] : [];
+      const text = args.includes('-show_entries') ? JSON.stringify({ packets }) : 'progress=end\n';
+      ff.procs.at(-1).stdout.emit('data', Buffer.from(text));
+    };
+    const result = await call('clip:extract', { input: w.input, output, start: 0, end: 1 });
+    assert.deepEqual(result, { path: output, renamed: false }, ext);
+  }
+});
