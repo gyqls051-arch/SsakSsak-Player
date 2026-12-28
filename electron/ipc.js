@@ -68,6 +68,12 @@ const ALLOWED_OUTPUT_EXTS = new Set([
   '.mp4', '.mkv', '.mov', '.webm', '.m4v', '.mp3', '.m4a', '.aac', '.wav', '.png',
   '.jpg', '.jpeg', '.gif', '.webp',
 ]);
+// 무손실 잘라내기는 스트림을 그대로 복사하므로 원본과 같은 형식으로 저장한다. 그래서 이 작업에서만
+// 원본의 확장자를 더 받는다 (mkv 로 통일하면 mpg · mpeg 는 시각 정보가 빠진 채 복사돼 저장에 실패한다).
+function clipCopyExts(input) {
+  const ext = path.extname(String(input ?? '')).toLowerCase();
+  return VIDEO_EXTS.includes(ext.slice(1)) ? new Set([...ALLOWED_OUTPUT_EXTS, ext]) : ALLOWED_OUTPUT_EXTS;
+}
 const MAX_CAPTURE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_FFMPEG_STDERR_BYTES = 256 * 1024;
 const CLIP_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -999,7 +1005,7 @@ function registerIpc() {
 
   // ---------- Lossless clip extract ----------
   secureHandle('clip:extract', async (_evt, params) => {
-    const { ffmpegBin, safeInput, target, start, end } = prepareClip(params);
+    const { ffmpegBin, safeInput, target, start, end } = prepareClip(params, clipCopyExts(params?.input));
 
     return runExport(target, () => runFfmpegAtomic(ffmpegBin, (tempPath) => [
       '-y',

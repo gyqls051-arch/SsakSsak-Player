@@ -182,6 +182,42 @@ test('구간 작업이 형식이나 입력 때문에 거부돼도 덮어쓰기 �
   assert.equal(w.read('기존.mkv'), 'old');
 });
 
+test('무손실 잘라내기: 지원하는 영상 형식은 모두 원본과 같은 형식으로 저장하고, 다른 작업의 형식 검사는 그대로다', async () => {
+  const { video } = require('../electron/media-extensions.json');
+  assert.equal(video.length, 15);
+  const pick = (file) => { dialog.savePath = file; return call('dialog:saveFile'); };
+  for (const ext of [...video, 'AVI']) {
+    const w = workspace();
+    const input = path.join(w.dir, `원본.${ext}`);
+    fs.writeFileSync(input, 'source');
+    const output = path.join(w.dir, `원본_clip.${ext}`);
+    const result = await call('clip:extract', { input, output: await pick(output), start: 0, end: 1 });
+    assert.deepEqual(result, { path: output, renamed: false }, ext);
+    const args = ff.calls.at(-1);
+    assert.equal(args[args.indexOf('-c') + 1], 'copy');
+    assert.equal(path.extname(args.at(-1)), `.${ext}`, '임시 파일의 확장자가 저장 형식을 정한다');
+  }
+
+  const w = workspace();
+  const avi = path.join(w.dir, '원본.avi');
+  fs.writeFileSync(avi, 'source');
+  const clip = { input: avi, start: 0, end: 1 };
+  // 원본과 다른 형식 · 영상이 아닌 형식은 여전히 받지 않는다.
+  for (const [input, name] of [[avi, 'a.wmv'], [avi, 'a.exe'], [w.input, 'a.avi'], [path.join(w.dir, 'x.exe'), 'a.exe']]) {
+    const output = await pick(path.join(w.dir, name));
+    await assert.rejects(call('clip:extract', { ...clip, input, output }), /허용되지 않은 출력 형식/, name);
+  }
+  for (const channel of ['clip:export', 'clip:gif']) {
+    const output = await pick(path.join(w.dir, 'a.avi'));
+    await assert.rejects(call(channel, { ...clip, output }), /허용되지 않은 출력 형식/, channel);
+  }
+  await assert.rejects(
+    call('transcode:start', { input: avi, output: path.join(w.dir, 'a.avi'), presetKey: 'youtube-1080p' }),
+    /허용되지 않은 출력 형식/,
+  );
+  assert.equal(ff.calls.length, 0);
+});
+
 test('같은 출력 파일로 두 작업을 동시에 시작할 수 없다', async () => {
   const w = workspace();
   ff.hold = 'work';
