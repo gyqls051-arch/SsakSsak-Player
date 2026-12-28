@@ -4,7 +4,7 @@ import { PLAYMODE_LABEL, useSettingsStore, type PlayMode } from '../store/settin
 import { useCaptureStore } from '../store/captureStore';
 import { useNotesStore } from '../store/notesStore';
 import { SPEED_STEPS } from '../hooks/useKeyBindings';
-import { formatTime } from '../utils/format';
+import { formatTime, formatTimeMs } from '../utils/format';
 import { useSeekThumbnail } from '../hooks/useSeekThumbnail';
 import { useWaveform } from '../hooks/useWaveform';
 import { setSpeed as setPlaybackSpeed, setVolume as setPlaybackVolume, toggleMute } from '../utils/playbackCommands';
@@ -285,9 +285,9 @@ export default function ControlBar({
           <span className="mr-1.5 whitespace-nowrap tabular-nums tracking-normal">
             <span className="text-onstage-mute">구간</span>{' '}
             <b className="text-mark">
-              {inPoint !== null ? formatTime(inPoint) : '시작 없음'} – {outPoint !== null ? formatTime(outPoint) : '끝 없음'}
+              {inPoint !== null ? formatTimeMs(inPoint) : '시작 없음'} – {outPoint !== null ? formatTimeMs(outPoint) : '끝 없음'}
             </b>
-            {canExtract && <span className="ml-1.5 text-onstage-mute">{formatTime(outPoint! - inPoint!)}</span>}
+            {canExtract && <span className="ml-1.5 text-onstage-mute">{formatTimeMs(outPoint! - inPoint!)}</span>}
           </span>
           {canExtract && (
             <>
