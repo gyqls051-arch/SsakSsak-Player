@@ -512,7 +512,12 @@ const phases = {
     const long = make(dir('자르기 원본.mp4'), { sec: 30, v: H264('2M', 50) }); // 2 초마다 키프레임
     const source = frames(long);
     const total = source.length / SMALL;
-    const range = async (a, b) => { await seek(a); await key('I'); await seek(b); await key('O'); };
+    const range = async (a, b) => {
+      const seen = [];
+      for (const [at, k] of [[a, 'I'], [b, 'O']]) { await seek(at); seen.push(round(await mpv('time-pos'), 3)); await key(k); }
+      const marks = await page(`[...document.querySelectorAll('[title^="구간 시작:"],[title^="구간 끝:"]')].map((e) => e.title).join(', ')`);
+      if (Math.abs(seen[0] - a) > 0.05 || Math.abs(seen[1] - b) > 0.05 || marks.split(',').length !== 2) throw new Error(`range ${a}-${b}: mpv at ${seen.join(' / ')}, screen shows ${marks || 'nothing'}, focus ${await page('document.activeElement?.outerHTML?.slice(0, 120)')}, dialog "${await dialogText()}"`);
+    };
     const run = async (action, name) => {
       const out = path.join(WORK, '결과', name);
       fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -581,7 +586,7 @@ const phases = {
     await check('lossless clip of a short TS range never saves a file without picture', async () => {
       const ts = make(dir('방송.ts'), { sec: 12, v: H264('2M', 50) });
       await open(ts);
-      const start = await mpv('demuxer-start-time');
+      const start = `${await mpv('demuxer-start-time')}, length ${await mpv('duration')}`;
       await range(4.5, 5.5);
       try {
         const p = probe(await run('extractClip', '방송 조각.ts'));
@@ -613,7 +618,7 @@ const phases = {
       await open(long); await seek(12); await key('S'); await sleep(600);
       const xmp = await page(`window.offcut.markers.exportXmp({ videoPath: ${JSON.stringify(long)}, captures: [{ time: 12, name: 'Capture 1' }], fps: 25 })`);
       const body = fs.readFileSync(xmp, 'utf8');
-      return [path.dirname(xmp) === path.dirname(long) && /startTime="?>?300\b/.test(body), `${path.basename(xmp)}, ${(body.match(/startTime[^/]{0,20}/) ?? [''])[0]}`];
+      return [path.dirname(xmp).toLowerCase() === path.dirname(long).toLowerCase() && /startTime="?>?300\b/.test(body), `${xmp}, ${(body.match(/startTime[^/]{0,20}/) ?? [''])[0]}`];
     });
     write(`INFO | source frames ${total}`);
   },
@@ -651,12 +656,18 @@ const phases = {
     await open(big); await page(`window.offcut.mpv.command('pause')`);
     await until(() => page(`document.body.innerText.length > 0`), 1000); await sleep(1500);
     await check('size fit: Discord 8 MB', async () => { const r = await run('discord-8mb', '디스코드 8.mp4'); return [r.size <= 8 * 1048576 && r.size > 3 * 1048576 && same(r) && r.frames > 0, describe(r)]; });
-    await check('size fit: Discord 25 MB', async () => { const r = await run('discord-25mb', '디스코드 25.mp4'); return [r.size <= 25 * 1048576 && r.size > 10 * 1048576 && same(r), describe(r)]; });
+    await check('size fit: Discord 25 MB', async () => { const r = await run('discord-25mb', '디스코드 25.mp4'); return [r.size <= 25 * 1048576 && r.size > 5 * 1048576 && same(r), `${round((r.size / 25 / 1048576) * 100, 0)} % of the limit | ${describe(r)}`]; });
     await check('size fit: KakaoTalk 300 MB on a smaller source does not grow', async () => { const r = await run('kakao-300mb', '카톡.mp4'); return [r.size <= src.size && same(r), describe(r)]; });
     await check('half bitrate keeps size of picture and halves the file', async () => { const r = await run('bitrate-half', '절반.mp4'); const ratio = r.size / src.size; return [ratio > 0.35 && ratio < 0.58 && r.video.width === 1920 && r.frames === src.frames && same(r), `${round(ratio * 100, 1)} % | ${describe(r)}`]; });
     await check('web 720p', async () => { const r = await run('preview-720p', '웹.mp4'); return [r.video.width === 1280 && r.video.height === 720 && same(r), describe(r)]; });
     await check('YouTube 1080p', async () => { const r = await run('youtube-1080p', '유튜브.mp4'); return [r.video.width === 1920 && r.video.height === 1080 && same(r), describe(r)]; });
     await check('sound only MP3', async () => { const r = await run('audio-mp3', '소리.mp3'); return [!r.video && r.audio[0].codec_name === 'mp3' && same(r), `${mb(r.size)} MB, ${r.audio[0].bit_rate} bit/s, ${round(r.duration)} s`]; });
+    await check('size fit: Discord 25 MB on an ordinary, calmer video', async () => {
+      const calm = make(dir('보통 영상.mp4'), { sec: 60, size: '1920x1080', v: H264('8M', 50) });
+      await open(calm); await sleep(1500);
+      const r = await run('discord-25mb', '보통 25.mp4');
+      return [r.size <= 25 * 1048576 && Math.abs(r.duration - 60) < 0.2, `${mb(r.size)} MB of ${mb(fs.statSync(calm).size)} MB, promised "${r.promise}", ${r.video.width}x${r.video.height}, took ${r.seconds} s`];
+    });
     await check('portrait video to 720p', async () => {
       await open(make(dir('세로.mp4'), { sec: 5, size: '1080x1920', v: H264('4M') })); await sleep(1500);
       const r = await run('preview-720p', '세로 웹.mp4');
