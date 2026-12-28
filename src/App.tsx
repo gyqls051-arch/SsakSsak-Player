@@ -62,6 +62,11 @@ function srtTimecode(sec: number): string {
   return `${p(h)}:${p(m)}:${p(ss)},${p(ms, 3)}`;
 }
 
+// SRT 에서는 빈 줄이 자막 하나의 끝이다. 메모 안의 빈 줄을 그대로 두면 뒤의 내용을 버리는 편집기가 있다.
+function srtText(text: string): string {
+  return text.split(/\r?\n/).filter((line) => line.trim()).join('\n') || '메모';
+}
+
 // Build the export payload for text-based note formats (txt / csv / srt).
 function buildNotesContent(format: NoteExportFormat, notes: Note[]): string {
   if (format === 'csv') {
@@ -77,7 +82,7 @@ function buildNotesContent(format: NoteExportFormat, notes: Note[]): string {
     return notes
       .map(
         (n, i) =>
-          `${i + 1}\n${srtTimecode(n.time)} --> ${srtTimecode(n.time + 3)}\n${n.text || '메모'}\n`,
+          `${i + 1}\n${srtTimecode(n.time)} --> ${srtTimecode(n.time + 3)}\n${srtText(n.text)}\n`,
       )
       .join('\n');
   }
