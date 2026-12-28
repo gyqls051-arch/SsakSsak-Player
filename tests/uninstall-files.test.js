@@ -138,14 +138,15 @@ test('설치 설정: 현재 사용자 한 가지, 폴더 고르기 없음, 포�
   assert.match(running, /!ifmacrodef customCheckAppRunning\s+!insertmacro customCheckAppRunning\s+!else\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!endif/);
 });
 
-// electron-builder 가 받아 둔 makensis. 없으면(새 CI 등) 실행 시험만 건너뛴다.
-function findMakensis() {
+// electron-builder 가 받아 둔 파일. 폴더 이름은 electron-builder 버전마다 달라 이름으로 찾는다.
+function findInBuilderCache(pattern) {
   const cache = path.join(process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache');
   if (process.platform !== 'win32' || !fs.existsSync(cache)) return null;
-  const found = fs.readdirSync(cache, { recursive: true }).find((name) => /nsis-3[^\\]*\\Bin\\makensis\.exe$/i.test(name));
+  const found = fs.readdirSync(cache, { recursive: true }).find((name) => pattern.test(name));
   return found ? path.join(cache, found) : null;
 }
-const makensis = findMakensis();
+// 없으면(새 CI 등) 실행 시험만 건너뛴다.
+const makensis = findInBuilderCache(/nsis-3[^\\]*\\Bin\\makensis\.exe$/i);
 const nsisDir = makensis ? path.dirname(path.dirname(makensis)) : null;
 const compile = (work, input) => execFileSync(makensis, ['-WX', '-INPUTCHARSET', 'UTF8', '-'], {
   input,
@@ -221,7 +222,9 @@ SectionEnd
 
 test('옛 이름 정리: 우리 옛 실행 파일만 지우고, 옛 실행 파일을 가리키는 바로가기만 새 실행 파일로 바꾼다', { skip: !makensis && 'makensis 가 없다' }, (t) => {
   const work = temp(t);
-  const resourcesDir = path.join(process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache', 'nsis', 'nsis-resources-3.4.1', 'plugins', 'x86-unicode');
+  const winShell = findInBuilderCache(/x86-unicode\\WinShell\.dll$/i);
+  assert.ok(winShell, 'WinShell 플러그인을 찾지 못했다');
+  const resourcesDir = path.dirname(winShell);
   const app = path.join(work, 'app');
   fs.mkdirSync(app);
   const ourExe = path.join(app, `${PRODUCT}.exe`);
