@@ -945,7 +945,7 @@ function registerIpc() {
       try {
         const saved = await job.run();
         const { path: output, ...rest } = savedResult({ ...target, backup: job.target?.backup }, saved);
-        return { jobId, output, ...rest };
+        return { jobId, output, ...rest, ...(job.warning ? { warning: job.warning } : {}) };
       } catch (error) {
         if (job.cancelled) return { cancelled: true };
         throw error;

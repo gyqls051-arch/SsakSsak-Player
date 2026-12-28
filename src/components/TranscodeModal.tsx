@@ -59,7 +59,9 @@ export default function TranscodeModal({ open, onClose }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [committing, setCommitting] = useState(false);
-  const [result, setResult] = useState<{ path: string; renamed: boolean; backup?: string } | null>(null);
+  /** 목표보다 커서 다시 변환하는 중이면 그 안내. */
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const [result, setResult] = useState<{ path: string; renamed: boolean; backup?: string; warning?: string } | null>(null);
   const [startedAt, setStartedAt] = useState<number>(0);
 
   const current: Source = source ?? {
@@ -74,13 +76,16 @@ export default function TranscodeModal({ open, onClose }: Props) {
 
   const estimatedSize = useMemo(() => {
     if (!duration || duration <= 0) return null;
+    // 원본이 목표보다 작으면 원본보다 작게 만든다 (electron/transcode.js 의 planTargetSize).
+    const targetSize = (mb: number) =>
+      Math.min(mb * 1024 * 1024 * 0.92, inputSize > 0 ? inputSize * 0.9 : Infinity);
     switch (presetKey) {
       case 'discord-8mb':
-        return 8 * 1024 * 1024 * 0.97;
+        return targetSize(8);
       case 'discord-25mb':
-        return 25 * 1024 * 1024 * 0.97;
+        return targetSize(25);
       case 'kakao-300mb':
-        return 300 * 1024 * 1024 * 0.97;
+        return targetSize(300);
       case 'bitrate-half':
         if (!inputBitrate) return null;
         return ((inputBitrate / 2) * duration) / 8;
@@ -95,7 +100,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
       default:
         return null;
     }
-  }, [presetKey, duration, inputBitrate]);
+  }, [presetKey, duration, inputSize, inputBitrate]);
 
   useEffect(() => {
     if (!open) return;
@@ -115,6 +120,10 @@ export default function TranscodeModal({ open, onClose }: Props) {
     return window.offcut.transcode.onProgress((data) => {
       setProgress(data);
       if (data.committing) setCommitting(true);
+      if (data.retry) {
+        setRetryNote(data.retry);
+        setStartedAt(Date.now());
+      }
     });
   }, [phase]);
 
@@ -147,6 +156,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
     setNotice(null);
     setCancelling(false);
     setCommitting(false);
+    setRetryNote(null);
     setProgress({ jobId: '', seconds: 0, ratio: 0 });
     setPhase('running');
     setStartedAt(Date.now());
@@ -164,7 +174,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
         setNotice('변환하지 않았어요. 원본 영상은 그대로예요.');
         return;
       }
-      setResult({ path: done.output, renamed: done.renamed, backup: done.backup });
+      setResult({ path: done.output, renamed: done.renamed, backup: done.backup, warning: done.warning });
       setPhase('done');
     } catch (e) {
       setFailure(describeFailure(e));
@@ -320,6 +330,7 @@ export default function TranscodeModal({ open, onClose }: Props) {
               <p className="text-sm tabular-nums tracking-normal text-mute">
                 {formatTime(progress.seconds)} / {formatTime(duration)}
               </p>
+              {retryNote && <p role="status" className="text-sm">{retryNote}</p>}
             </div>
           )}
 
@@ -334,6 +345,11 @@ export default function TranscodeModal({ open, onClose }: Props) {
               <div title={result.path}>
                 <FileName name={basename(result.path)} className="text-sm" />
               </div>
+              {result.warning && (
+                <p role="alert" className="rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
+                  {result.warning}
+                </p>
+              )}
               {result.backup && (
                 <p role="alert" className="break-all rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
                   이전 파일을 원래 이름으로 되돌리지 못했어요. 이 파일에 그대로 있어요: {result.backup}
