@@ -1,5 +1,5 @@
 ﻿# 설치 파일을 실제로 설치하고, 켜고, 파일 연결로 영상을 열고, 닫고, 덮어 설치하고, 제거한다.
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Bin)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Bin, [string]$Previous)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -67,8 +67,8 @@ function Get-Player { @(Get-Process -Name '싹싹플레이어' -ErrorAction Sile
 function Get-Main { Get-Player | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Get-Titles { $ids = @(Get-Player | ForEach-Object Id); if ($ids.Count) { [Win]::Titles([int[]]$ids) } else { @() } }
 function Ask-Mpv { node "$PSScriptRoot/mpv-pipe.js" path duration time-pos width height sub-text vo-configured | ConvertFrom-Json }
-function Install([string]$Label) {
-  $p = Start-Process -FilePath $Setup -ArgumentList '/S' -PassThru
+function Install([string]$Label, [string]$File = $Setup) {
+  $p = Start-Process -FilePath $File -ArgumentList '/S' -PassThru
   if (-not $p.WaitForExit(240000)) {
     Write-Host ('setup is still open: ' + ([Win]::Titles([int[]]@($p.Id)) -join ' ; '))
     $p.Kill(); Check $Label $false 'timeout'; return
@@ -145,13 +145,15 @@ Install 'install over it'
 Start-And-Watch 'start after install over'
 Close-Player 'closes after install over'
 Check 'own file in the folder survives install over' (Test-Path -LiteralPath $mine) $mine
-$e = Get-Entry
-$un = $e.UninstallString -replace '^"([^"]+)".*$', '$1'
-$p = Start-Process -FilePath $un -ArgumentList '/S', '/currentuser' -PassThru; [void]$p.WaitForExit(120000)
-$gone = Wait-Until { -not (Test-Path -LiteralPath $script:exe) -and -not (Get-Entry) } 90
-$left = @(Get-ChildItem -LiteralPath (Split-Path $script:exe) -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name)
-$assoc = Test-Path 'HKCU:\Software\Classes\Ssgkimchi.SsakPlayer.mp4'
-Check 'uninstall' ($gone -and -not $assoc -and ($left -join ',') -eq '내 메모.txt') "app removed $gone, association left $assoc, files left: $($left -join ', ')"
+function Uninstall([string]$Label, [string]$Expected) {
+  $un = (Get-Entry).UninstallString -replace '^"([^"]+)".*$', '$1'
+  $p = Start-Process -FilePath $un -ArgumentList '/S', '/currentuser' -PassThru; [void]$p.WaitForExit(120000)
+  $gone = Wait-Until { -not (Test-Path -LiteralPath $script:exe) -and -not (Get-Entry) } 90
+  $left = @(Get-ChildItem -LiteralPath (Split-Path $script:exe) -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+  $assoc = Test-Path 'HKCU:\Software\Classes\Ssgkimchi.SsakPlayer.mp4'
+  Check $Label ($gone -and -not $assoc -and $left -eq $Expected) "app removed $gone, association left $assoc, files left: $left"
+}
+Uninstall 'uninstall' '내 메모.txt'
 # 직접 넣은 파일이 남은 폴더에는 설치하지 않는 것이 정해진 동작이다(안전한-업데이트.md). 값만 적어 둔다.
 $p = Start-Process -FilePath $Setup -ArgumentList '/S' -PassThru; [void]$p.WaitForExit(240000)
 Write-Host "INFO | install while an own file is left in the folder | exit $($p.ExitCode)"
@@ -159,5 +161,20 @@ if ($p.ExitCode -ne 0) { Remove-Item -LiteralPath $mine }
 Install 'install once more'
 Start-And-Watch 'start after the last install'
 Close-Player 'closes at the end'
+if ($Previous) {
+  # 지금 배포판을 쓰던 PC: 그 위에 새 판을 덮어 설치하고, 지운 뒤 다시 설치한다.
+  $Previous = (Resolve-Path $Previous).Path
+  Uninstall 'uninstall again' ''
+  Install 'published version installed' $Previous
+  Install 'new version over the published one'
+  Start-And-Watch 'start after updating from the published version'
+  Close-Player 'closes after updating'
+  Uninstall 'uninstall after updating' ''
+  Install 'published version installed again' $Previous
+  Uninstall 'uninstall the published version (elevate.exe is known to stay)' 'elevate.exe'
+  Install 'new version after the published one was uninstalled'
+  Start-And-Watch 'start after that'
+  Close-Player 'closes after that'
+}
 Write-Host "failed: $script:failed"
 exit $(if ($script:failed) { 1 } else { 0 })

@@ -51,7 +51,10 @@ jobs:
           Get-ChildItem release -File | Format-Table Name, Length
       - name: Install, start, open files, close, reinstall, uninstall
         shell: pwsh
-        run: ./tests/windows/install-check.ps1 -Setup release/SsakSsak-Player-Setup.exe -Bin resources/bin
+        run: |
+          curl.exe -fsSL --retry 3 -o published.exe https://github.com/gyqls051-arch/SsakSsak-Player/releases/latest/download/SsakSsak-Player-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          ./tests/windows/install-check.ps1 -Setup release/SsakSsak-Player-Setup.exe -Bin resources/bin -Previous published.exe
       - name: Tests that need the packaging tools
         if: ${{ !cancelled() }}
         run: node --test tests/uninstall-files.test.js
