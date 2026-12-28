@@ -49,11 +49,12 @@ jobs:
           npm run electron:build
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
           Get-ChildItem release -File | Format-Table Name, Length
-      - name: Tests that need the packaging tools
-        run: node --test tests/uninstall-files.test.js
       - name: Install, start, open files, close, reinstall, uninstall
         shell: pwsh
         run: ./tests/windows/install-check.ps1 -Setup release/SsakSsak-Player-Setup.exe -Bin resources/bin
+      - name: Tests that need the packaging tools
+        if: ${{ !cancelled() }}
+        run: node --test tests/uninstall-files.test.js
 
   published-installer:
     name: Install and start (published)

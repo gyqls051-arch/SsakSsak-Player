@@ -152,6 +152,10 @@ $gone = Wait-Until { -not (Test-Path -LiteralPath $script:exe) -and -not (Get-En
 $left = @(Get-ChildItem -LiteralPath (Split-Path $script:exe) -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name)
 $assoc = Test-Path 'HKCU:\Software\Classes\Ssgkimchi.SsakPlayer.mp4'
 Check 'uninstall' ($gone -and -not $assoc -and ($left -join ',') -eq '내 메모.txt') "app removed $gone, association left $assoc, files left: $($left -join ', ')"
+# 직접 넣은 파일이 남은 폴더에는 설치하지 않는 것이 정해진 동작이다(안전한-업데이트.md). 값만 적어 둔다.
+$p = Start-Process -FilePath $Setup -ArgumentList '/S' -PassThru; [void]$p.WaitForExit(240000)
+Write-Host "INFO | install while an own file is left in the folder | exit $($p.ExitCode)"
+if ($p.ExitCode -ne 0) { Remove-Item -LiteralPath $mine }
 Install 'install once more'
 Start-And-Watch 'start after the last install'
 Close-Player 'closes at the end'
