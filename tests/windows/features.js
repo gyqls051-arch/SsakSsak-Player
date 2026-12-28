@@ -70,6 +70,7 @@ async function open(file, ms = 25_000) {
     return (await dialogText()) || null;
   }, ms);
   if (ok !== 'open') throw new Error(`open failed: ${ok}`);
+  await sleep(600); // 앱이 연 뒤 스스로 재생을 시작하는 명령까지 끝난 다음에 조작한다
 }
 async function closeDialogs() {
   for (let i = 0; i < 5 && (await dialogText()); i += 1) { await press('닫기'); await sleep(200); }
@@ -218,6 +219,42 @@ const phases = {
         return [Math.abs(at - to) < 0.05, `${from} -> ${at} (expected ${to})`];
       });
     }
+    for (const [name, v, a, extra] of [
+      ['h264.ts', H264('1500k', 50), AAC], ['h264.mts', H264('1500k', 50), ['-c:a', 'ac3'], ['-f', 'mpegts']], ['h264.m2ts', H264('1500k', 50), ['-c:a', 'ac3'], ['-f', 'mpegts']],
+      ['mpeg2.mpg', ['-c:v', 'mpeg2video', '-b:v', '3M', '-g', '50'], MP2], ['mpeg1.mpeg', ['-c:v', 'mpeg1video', '-b:v', '3M', '-g', '50'], MP2],
+      ['wmv2.wmv', ['-c:v', 'wmv2', '-b:v', '2M', '-g', '50'], ['-c:a', 'wmav2']], ['theora.ogv', ['-c:v', 'libtheora', '-q:v', '7', '-g', '50'], ['-c:a', 'libvorbis']],
+      ['mpeg4.avi', ['-c:v', 'mpeg4', '-q:v', '3', '-g', '50'], ['-c:a', 'libmp3lame']], ['h264.flv', H264('1500k', 50), AAC], ['h264.mkv', H264('1500k', 50), AAC],
+      ['h264.3gp', H264('1500k', 50), AAC], ['vp8.webm', ['-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '1M', '-g', '50'], ['-c:a', 'libvorbis']],
+    ]) {
+      await check(`seek position in ${name}, key frame every 2 s`, async () => {
+        const file = make(dir('이동', name), { sec: 12, v, a, extra });
+        await open(file);
+        const seen = [];
+        for (const at of [5.52, 9, 3]) { await seek(at); await sleep(300); seen.push(round(await mpv('time-pos'), 3)); }
+        await seek(8); await key('Left', 'shift'); await key('Left', 'shift'); await sleep(400);
+        const back = round(await mpv('time-pos'), 3);
+        await seek(5.52);
+        const png = path.join(WORK, 'seek.png');
+        await state.mpv.screenshotToFile(png);
+        const best = match(frames(png), 0, frames(file));
+        const ok = [5.52, 9, 3].every((at, i) => Math.abs(seen[i] - at) < 0.09) && Math.abs(back - 6) < 0.13 && Math.abs(best.frame - 138) <= 2;
+        return [ok, `5.52 -> ${seen[0]}, 9 -> ${seen[1]}, 3 -> ${seen[2]}, 8 back twice by 1 s -> ${back}, picture at 5.52 is frame ${best.frame} (expected 138)`];
+      });
+      await closeDialogs();
+    }
+    await check('time one jump takes in a 1080p TS', async () => {
+      await open(make(dir('이동', '큰 방송.ts'), { sec: 30, size: '1920x1080', v: H264('8M', 50) }));
+      await page(`window.offcut.mpv.command('pause')`);
+      const took = [];
+      for (const at of [21, 11, 25.5, 7.3]) {
+        const from = Date.now();
+        void page(`window.offcut.mpv.command('seek', ${at}, 'absolute')`);
+        await sleep(20);
+        await until(async () => (await mpv('seeking')) === false, 8000, 10);
+        took.push(Date.now() - from);
+      }
+      return [Math.max(...took) < 3000, `${took.join(', ')} ms without a graphics card`];
+    });
     await check('screenshot: S saves the frame on screen as PNG', async () => {
       await seek(33.2);
       const folder = path.join(WORK, '사진', '싹싹김치 플레이어');
@@ -618,7 +655,7 @@ const phases = {
       await open(long); await seek(12); await key('S'); await sleep(600);
       const xmp = await page(`window.offcut.markers.exportXmp({ videoPath: ${JSON.stringify(long)}, captures: [{ time: 12, name: 'Capture 1' }], fps: 25 })`);
       const body = fs.readFileSync(xmp, 'utf8');
-      return [path.dirname(xmp).toLowerCase() === path.dirname(long).toLowerCase() && /startTime="?>?300\b/.test(body), `${xmp}, ${(body.match(/startTime[^/]{0,20}/) ?? [''])[0]}`];
+      return [path.dirname(xmp).toLowerCase() === path.dirname(long).toLowerCase() && /startTime[=>"]+300\b/.test(body), `${xmp}, ${(body.match(/startTime[^/]{0,20}/) ?? [''])[0]}`];
     });
     write(`INFO | source frames ${total}`);
   },

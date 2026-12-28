@@ -169,7 +169,11 @@ if ($Previous) {
   Install 'new version over the published one'
   Start-And-Watch 'start after updating from the published version'
   Close-Player 'closes after updating'
-  Uninstall 'uninstall after updating' ''
+  # 지금 배포판이 남기는 elevate.exe 는 출처를 확인할 수 없어 새 판도 지우지 않는다. 다음 설치를 막지 않는지만 본다.
+  Uninstall 'uninstall after updating (elevate.exe is known to stay)' 'elevate.exe'
+  Install 'new version again after that'
+  Uninstall 'uninstall once more' 'elevate.exe'
+  Remove-Item -LiteralPath (Split-Path $script:exe) -Recurse
   Install 'published version installed again' $Previous
   Uninstall 'uninstall the published version (elevate.exe is known to stay)' 'elevate.exe'
   Install 'new version after the published one was uninstalled'
