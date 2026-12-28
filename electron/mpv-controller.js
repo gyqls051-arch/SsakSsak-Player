@@ -375,11 +375,15 @@ class MpvController {
 
     try {
       // node-mpv resolves load() only after mpv emits start-file + file-loaded.
-      await withTimeout(
-        mpv.load(filePath, 'replace'),
-        LOAD_TIMEOUT_MS,
-        '영상 로드 시간이 초과되었습니다',
-      );
+      let answered = false;
+      const done = () => { answered = true; };
+      const load = mpv.load(filePath, 'replace');
+      load.then(done, done);
+      await withTimeout(load, LOAD_TIMEOUT_MS, '영상 로드 시간이 초과되었습니다').catch((error) => {
+        // 느린 드라이브가 뒤늦게 응답하면 실패를 안내한 뒤에 화면 없이 소리만 나오므로 열기를 거둔다.
+        if (!answered) Promise.resolve().then(() => mpv.stop()).catch(() => {});
+        throw error;
+      });
       if (this.disposed || this.mpv !== mpv) throw new Error('영상 로드가 취소되었습니다');
 
       // A newer request may already be waiting. Do not publish or post-process

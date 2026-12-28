@@ -861,3 +861,20 @@ test('변환 이름을 직접 적을 때 Windows 에서 쓸 수 없는 이름은
   dialog.answers = [0];
   assert.equal((await start(w)).output, w.output);
 });
+
+test('느린 드라이브: 여는 시간이 지나 실패로 알렸으면 mpv 가 뒤늦게 재생하지 않게 열기를 거둔다', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const open = async (load) => {
+    const calls = [];
+    const controller = new MpvController({ mpvBinary: 'mpv.exe' });
+    controller.started = true;
+    controller.mpv = { load: () => { calls.push('load'); return load(); }, stop: async () => { calls.push('stop'); } };
+    const opened = assert.rejects(controller.open('D:\\영상.mp4'));
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(20_000);
+    await opened;
+    return calls;
+  };
+  assert.deepEqual(await open(() => new Promise(() => {})), ['load', 'stop']);
+  assert.deepEqual(await open(() => Promise.reject(new Error('손상'))), ['load'], '바로 실패한 열기는 거둘 것이 없다');
+});
