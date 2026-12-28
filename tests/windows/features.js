@@ -260,7 +260,7 @@ const phases = {
       const folder = path.join(WORK, '사진', '싹싹김치 플레이어');
       const before = fs.existsSync(folder) ? fs.readdirSync(folder) : [];
       await key('S');
-      const name = await until(() => fs.existsSync(folder) && fs.readdirSync(folder).find((f) => !before.includes(f) && f.endsWith('.png')), 8000);
+      const name = await until(() => fs.existsSync(folder) && fs.readdirSync(folder).find((f) => !before.includes(f) && !f.startsWith('.') && f.endsWith('.png')), 8000);
       await sleep(500);
       const file = path.join(folder, name);
       const size = nativeImage.createFromPath(file).getSize();
