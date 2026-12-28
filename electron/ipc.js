@@ -74,6 +74,14 @@ function clipCopyExts(input) {
   const ext = path.extname(String(input ?? '')).toLowerCase();
   return VIDEO_EXTS.includes(ext.slice(1)) ? new Set([...ALLOWED_OUTPUT_EXTS, ext]) : ALLOWED_OUTPUT_EXTS;
 }
+// 영상과 오디오 트랙을 모두 담는다. 자막은 같은 형식으로 저장할 때만 그대로 옮길 수 있다.
+// (-map 이 없으면 ffmpeg 가 종류마다 한 트랙만 고른다. V 는 표지 그림을 뺀 영상이다.)
+// 소리 파일(.aac · .wav 등)로 저장할 때는 담을 수 있는 트랙을 ffmpeg 가 고르게 둔다.
+function clipCopyMaps(input, output) {
+  const extOf = (file) => path.extname(file).toLowerCase();
+  if (!VIDEO_EXTS.includes(extOf(output).slice(1))) return [];
+  return ['-map', '0:V?', '-map', '0:a?', ...(extOf(input) === extOf(output) ? ['-map', '0:s?'] : [])];
+}
 const MAX_CAPTURE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_FFMPEG_STDERR_BYTES = 256 * 1024;
 const CLIP_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -1014,6 +1022,7 @@ function registerIpc() {
       '-ss', start.toFixed(3),
       '-to', end.toFixed(3),
       '-i', safeInput,
+      ...clipCopyMaps(safeInput, target.path),
       '-c', 'copy',
       '-avoid_negative_ts', 'make_zero',
       tempPath,

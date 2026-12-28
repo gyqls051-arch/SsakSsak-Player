@@ -196,6 +196,7 @@ test('무손실 잘라내기: 지원하는 영상 형식은 모두 원본과 같
     assert.deepEqual(result, { path: output, renamed: false }, ext);
     const args = ff.calls.at(-1);
     assert.equal(args[args.indexOf('-c') + 1], 'copy');
+    assert.deepEqual(args.filter((_, i) => args[i - 1] === '-map'), ['0:V?', '0:a?', '0:s?'], '모든 트랙을 담는다');
     assert.equal(path.extname(args.at(-1)), `.${ext}`, '임시 파일의 확장자가 저장 형식을 정한다');
   }
 
