@@ -35,7 +35,10 @@ export default function NotesTab({ onAddNote, onExportNotes }: Props) {
   useEffect(() => {
     if (!lastAddedId) return;
     const el = document.getElementById(`note-${lastAddedId}`);
-    if (el) (el as HTMLTextAreaElement).focus();
+    if (!el) return;
+    (el as HTMLTextAreaElement).focus();
+    // 한 번만 잡는다. 전체 화면을 나와 이 탭이 다시 그려질 때 Space 가 메모에 적히지 않게 한다.
+    useNotesStore.setState({ lastAddedId: null });
   }, [lastAddedId]);
 
   return (
