@@ -1,0 +1,114 @@
+name: Windows check
+
+on:
+  push:
+    branches:
+      - 'check/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Test suite on Windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  build:
+    name: Build, install and start (fixed)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run setup:bin
+      - name: Build the unsigned installer
+        shell: pwsh
+        run: |
+          npm run electron:build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          Get-ChildItem release -File | Format-Table Name, Length
+      - name: Tests that need the packaging tools
+        run: node --test tests/uninstall-files.test.js
+      - name: Install, start, open files, close, reinstall, uninstall
+        shell: pwsh
+        run: ./tests/windows/install-check.ps1 -Setup release/SsakSsak-Player-Setup.exe -Bin resources/bin
+
+  published-installer:
+    name: Install and start (published)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm run setup:bin
+      - name: Download the published installer
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o published.exe https://github.com/gyqls051-arch/SsakSsak-Player/releases/latest/download/SsakSsak-Player-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          Get-FileHash published.exe -Algorithm SHA256 | Format-List
+      - name: Install, start, open files, close, reinstall, uninstall
+        shell: pwsh
+        run: ./tests/windows/install-check.ps1 -Setup published.exe -Bin resources/bin
+
+  features:
+    name: Features (${{ matrix.name }})
+    runs-on: windows-latest
+    timeout-minutes: 35
+    continue-on-error: ${{ matrix.name == 'published' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: published
+            ref: v0.3.4
+          - name: fixed
+            ref: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: check
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: npm run setup:bin
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      - name: Run the feature script
+        shell: pwsh
+        run: node check/tests/windows/run-features.js app "$env:RUNNER_TEMP\싹싹 확인"
