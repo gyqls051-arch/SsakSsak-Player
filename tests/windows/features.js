@@ -290,13 +290,14 @@ const phases = {
     await check('A-B repeat stays inside the range', async () => {
       await seek(10); await key('I'); await seek(11); await key('O');
       await key('R', 'control');
+      const marks = `${await mpv('ab-loop-a')}-${await mpv('ab-loop-b')}`;
       await seek(10.2); await key('Space');
       const seen = [];
-      for (let i = 0; i < 30; i += 1) { seen.push(await mpv('time-pos')); await sleep(100); }
+      for (let i = 0; i < 60; i += 1) { seen.push(round(await mpv('time-pos'))); await sleep(100); }
       const wraps = seen.filter((v, i) => i && v < seen[i - 1]).length;
       await key('R', 'control');
       await key('Backspace', 'shift');
-      return [Math.min(...seen) > 9.9 && Math.max(...seen) < 11.1 && wraps >= 2, `positions ${round(Math.min(...seen))}-${round(Math.max(...seen))}, jumped back ${wraps} times in 3 s`];
+      return [Math.min(...seen) > 9.9 && Math.max(...seen) < 11.1 && wraps >= 4, `marks ${marks}, positions ${Math.min(...seen)}-${Math.max(...seen)}, jumped back ${wraps} times in about 6 s${Math.max(...seen) < 11.1 ? '' : `: ${seen.join(' ')}`}`];
     });
     await check('always on top (Ctrl+T)', async () => {
       await key('T', 'control');
